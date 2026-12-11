@@ -1,0 +1,82 @@
+# Tikrina kiekvieną push į main ir kiekvieną pull request: KeliaiKit testai Linux'e, programėlės surinkimas ir testai Mac'e.
+name: ios
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # Logika be UI — Mac'o nereikia.
+  kit:
+    runs-on: ubuntu-24.04
+    container: swift:6.2-noble
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test
+        working-directory: KeliaiKit
+
+  app:
+    runs-on: macos-26
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash -eo pipefail {0}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: maxim-lobanov/setup-xcode@ed7a3b1fda3918c0306d1b724322adc0b8cc0a90 # v1.7.0
+        with:
+          xcode-version: latest-stable
+      - name: XcodeGen ir xcbeautify
+        run: |
+          xcodebuild -version
+          bash scripts/ci-xcodegen.sh
+          command -v xcbeautify >/dev/null || brew install xcbeautify
+      - run: xcodegen generate
+      - name: Release surinkimas be pasirašymo
+        run: |
+          xcodebuild -project Keliai.xcodeproj -scheme Keliai -configuration Release -destination 'generic/platform=iOS Simulator' \
+            -derivedDataPath build/dd CODE_SIGNING_ALLOWED=NO build 2>&1 | tee release.log | xcbeautify --renderer github-actions
+      - name: Naujausias iPhone simuliatorius
+        run: |
+          xcrun simctl list devices available --json | node -e '
+            const all = Object.entries(JSON.parse(require("fs").readFileSync(0, "utf8")).devices).flatMap(([runtime, devices]) => {
+              const v = /\.iOS-(\d+)-(\d+)/.exec(runtime);
+              return v ? devices.filter((d) => /^iPhone \d+( Pro)?$/.test(d.name)).map((d) => ({ ...d, v: v[1] * 100 + +v[2] })) : [];
+            }).sort((a, b) => b.v - a.v);
+            if (!all.length) throw Error("no iPhone simulator");
+            console.error(all[0].name, all[0].v);
+            console.log("SIMULATOR_ID=" + all[0].udid);' >> "$GITHUB_ENV"
+      - name: Testai
+        run: |
+          xcodebuild -project Keliai.xcodeproj -scheme Keliai -configuration Debug -destination "id=$SIMULATOR_ID" \
+            -derivedDataPath build/dd -parallel-testing-enabled NO -resultBundlePath build/tests.xcresult test 2>&1 \
+            | tee test.log | xcbeautify --renderer github-actions
+      - name: Kompiliatoriaus klaidos (iš neapdorotų žurnalų)
+        if: failure()
+        run: |
+          for f in release.log test.log; do
+            [ -f "$f" ] || continue
+            echo "::group::$f"
+            grep -nE "error:|\*\* (BUILD|TEST) FAILED \*\*|Testing failed|failed -" "$f" | head -100 || true
+            echo "::endgroup::"
+          done
+      - name: Žurnalai ir testų rezultatai
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ios-logs
+          path: |
+            *.log
+            build/tests.xcresult
+          retention-days: 7
+          if-no-files-found: ignore

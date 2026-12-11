@@ -1,0 +1,71 @@
+# Ką paleidžia .github/workflows/testflight.yml: `fastlane beta` iš repo šaknies. Surenka programėlę, pasirašo komandos
+# platinimo sertifikatu ir išsiunčia į TestFlight.
+# Iš GitHub aplinkos „testflight“: APPLE_TEAM_ID; ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (App Store Connect API raktas,
+# užtenka rolės App Manager); DIST_P12_PATH, DIST_P12_PASSWORD, DIST_CERT_ID (sertifikatas „Apple Distribution“ su
+# privačiu raktu ir jo id). Nebūtini: WHAT_TO_TEST, APP_VERSION (versija vietoj project.yml MARKETING_VERSION).
+min_fastlane_version("2.228.0")
+opt_out_usage
+skip_docs
+default_platform(:ios)
+
+APP = "lt.tkeliai.keliai"
+PROJECT = "Keliai.xcodeproj"
+IPA = "build/testflight/Keliai.ipa"
+
+platform :ios do
+  lane :beta do
+    setup_ci # atskira raktinė, gyvuoja tiek, kiek runner'is
+    team = ENV.fetch("APPLE_TEAM_ID")
+    key = app_store_connect_api_key(key_id: ENV.fetch("ASC_KEY_ID"), issuer_id: ENV.fetch("ASC_ISSUER_ID"), key_content: ENV.fetch("ASC_KEY_P8"))
+    import_certificate(
+      certificate_path: ENV.fetch("DIST_P12_PATH"),
+      certificate_password: ENV.fetch("DIST_P12_PASSWORD"),
+      keychain_name: ENV["MATCH_KEYCHAIN_NAME"],
+      keychain_password: ENV["MATCH_KEYCHAIN_PASSWORD"],
+    )
+    # App Store profilis: parsisiunčiamas, pirmą kartą — sukuriamas. Pats App ID (lt.tkeliai.keliai) turi būti jau
+    # užregistruotas (per App Store Connect API arba developer.apple.com) — fastlane su API raktu jo nekuria.
+    get_provisioning_profile(api_key: key, app_identifier: APP, cert_id: ENV.fetch("DIST_CERT_ID"))
+    profile = lane_context[SharedValues::SIGH_NAME]
+
+    sh("xcodegen", "generate", "--spec", "../project.yml") # sh dirba kataloge fastlane, kiti veiksmai — repo šaknyje
+    update_code_signing_settings(
+      path: PROJECT, targets: ["Keliai"], team_id: team, bundle_identifier: APP,
+      use_automatic_signing: false, code_sign_identity: "Apple Distribution", profile_name: profile,
+    )
+    # Kiekvienam įkėlimui — savas surinkimo numeris: UTC laikas.
+    build = Time.now.utc.strftime("%Y%m%d%H%M")
+    version = ENV["APP_VERSION"].to_s.strip
+    xcargs = "CURRENT_PROJECT_VERSION=#{build}"
+    xcargs += " MARKETING_VERSION=#{version}" if version.match?(/\A\d+(\.\d+){0,2}\z/)
+    build_app(
+      project: PROJECT, scheme: "Keliai", configuration: "Release",
+      output_directory: "build/testflight", output_name: "Keliai.ipa",
+      xcargs: xcargs,
+      export_method: "app-store",
+      export_options: { signingStyle: "manual", provisioningProfiles: { APP => profile }, manageAppVersionAndBuildNumber: false },
+    )
+    # Trumpas patikrinimas: pasirašyta platinimo sertifikatu, tos komandos, su profiliu ir piktograma.
+    sh("bash", "-c", <<~CHECK)
+      set -euo pipefail
+      cd ..
+      rm -rf build/signed && mkdir -p build/signed && unzip -q #{IPA} -d build/signed
+      app=build/signed/Payload/Keliai.app
+      codesign --verify --strict "$app"
+      test -f "$app/embedded.mobileprovision"
+      test -f "$app/Assets.car"
+      info=$(codesign -dvv "$app" 2>&1)
+      [[ $info == *"Authority=Apple Distribution"* ]] || { echo "pasirašyta ne Apple Distribution sertifikatu"; exit 1; }
+      [[ $info == *"TeamIdentifier=$APPLE_TEAM_ID"* ]] || { echo "pasirašyta ne tos komandos"; exit 1; }
+      [[ $info == *"Identifier=#{APP}"* ]] || { echo "ne tas bundle id"; exit 1; }
+    CHECK
+    notes = ENV["WHAT_TO_TEST"].to_s.strip
+    # Nelaukiama, kol Apple apdoros (Mac minutės): vidiniai testuotojai gauna patys. Jei yra tekstas „ką tikrinti“,
+    # fastlane palaukia tik tol, kol surinkimas atsiranda sąraše, ir įrašo tekstą.
+    upload_to_testflight(
+      api_key: key, app_identifier: APP, ipa: IPA,
+      changelog: notes.empty? ? nil : notes,
+      skip_waiting_for_build_processing: true, distribute_external: false,
+    )
+  end
+end

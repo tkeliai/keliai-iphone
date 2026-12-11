@@ -1,0 +1,250 @@
+import Foundation
+import KeliaiKit
+import Observation
+import UIKit
+
+enum AppPhase: Equatable {
+    case starting
+    case unreachable(String)
+    case login
+    case waiting
+    case updateRequired(URL?)
+    case ready
+}
+
+enum AppTab: String {
+    case people, works, more
+}
+
+/// Programėlės būsena: serveris, sesija, naudotojas ir bendra lauko būsena (data, objektas) visiems skirtukams.
+@MainActor
+@Observable
+final class AppModel {
+    var server: ServerEnvironment = .current {
+        didSet { ServerEnvironment.current = server }
+    }
+
+    var phase: AppPhase = .starting
+    var mode: Mode?
+    var me: Me?
+    private(set) var token: String?
+
+    var tab: AppTab = AppTab(rawValue: Prefs.string("m.last") ?? "") ?? .people {
+        didSet { Prefs.set("m.last", tab.rawValue) }
+    }
+
+    /// „Pradžia" (plytelės) vietoj skirtukų. Pirmą kartą — pradžia.
+    var showHome = Prefs.string("m.last") == nil
+
+    /// Pasirinkta diena (paleidus — šiandien Vilniuje, neįsimenama).
+    var date = LocalDate.today()
+    var sites: [Site] = []
+    var sitesError: String?
+    var siteId: String? = Prefs.string("field.site") {
+        didSet { Prefs.set("field.site", siteId) }
+    }
+
+    /// Didinama po pakeitimų, kurie paliečia kitų ekranų duomenis.
+    var revision = 0
+
+    /// Paskutinė data, kai programėlė buvo aktyvi — grįžus kitą dieną data perstatoma į šiandien.
+    private var activeDay = LocalDate.today()
+
+    var api: APIClient {
+        APIClient(baseURL: server.url, token: token, client: Self.clientHeader)
+    }
+
+    var site: Site? { sites.first { $0.id == siteId } }
+
+    func has(_ feature: String) -> Bool { mode?.has(feature) ?? false }
+
+    static var appVersion: String {
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "0"
+    }
+
+    static var buildNumber: String {
+        Bundle.main.infoDictionary?["CFBundleVersion"] as? String ?? "0"
+    }
+
+    static var clientHeader: String { "ios/\(appVersion) (\(buildNumber))" }
+
+    static var deviceName: String {
+        "\(UIDevice.current.model) · iOS \(UIDevice.current.systemVersion)"
+    }
+
+    // MARK: - Paleidimas
+
+    func start() async {
+        phase = .starting
+        token = Keychain.token(for: server)
+        do {
+            let mode: Mode = try await api.get("/api/auth/mode")
+            self.mode = mode
+            if let min = mode.clients?.ios?.minVersion, Self.isOlder(Self.appVersion, than: min) {
+                phase = .updateRequired(mode.clients?.ios?.updateUrl.flatMap(URL.init(string:)))
+                return
+            }
+        } catch {
+            phase = .unreachable((error as? APIError)?.message ?? error.localizedDescription)
+            return
+        }
+        guard token != nil else {
+            phase = .login
+            return
+        }
+        await loadMe()
+    }
+
+    /// Grįžus iš fono: šviežias `mode`, nauja diena — šiandien.
+    func resume() async {
+        let today = LocalDate.today()
+        if today != activeDay {
+            activeDay = today
+            date = today
+        }
+        guard phase == .ready else { return }
+        if let mode: Mode = try? await api.get("/api/auth/mode") { self.mode = mode }
+        revision += 1
+    }
+
+    func loadMe() async {
+        do {
+            let me: Me = try await api.get("/api/auth/me")
+            await signedIn(me)
+        } catch let error as APIError where error.status == 401 {
+            dropSession()
+        } catch let error as APIError where error.status == 403 {
+            phase = .waiting
+        } catch {
+            phase = .unreachable((error as? APIError)?.message ?? error.localizedDescription)
+        }
+    }
+
+    private func signedIn(_ me: Me) async {
+        self.me = me
+        guard !me.roles.isEmpty else {
+            phase = .waiting
+            return
+        }
+        phase = .ready
+        await loadSites()
+    }
+
+    func loadSites() async {
+        do {
+            let ws: Workspace = try await api.get("/api/workspace", query: ["month": date.monthString, "page": "1"])
+            sites = ws.sites
+            sitesError = nil
+            if siteId == nil || !ws.sites.contains(where: { $0.id == siteId }) {
+                siteId = Rules.defaultSite(ws.sites)?.id
+            }
+        } catch {
+            handle(error)
+            sitesError = (error as? APIError)?.message ?? error.localizedDescription
+        }
+    }
+
+    // MARK: - Prisijungimas
+
+    func completeLogin(code: String, verifier: String) async throws {
+        let session: NativeSession = try await api.send(
+            "POST", "/api/auth/native/token",
+            body: NativeTokenInput(code: code, verifier: verifier, device: Self.deviceName))
+        try accept(session)
+    }
+
+    func demoLogin(persona: String) async throws {
+        let session: NativeSession = try await api.send(
+            "POST", "/api/auth/native/demo",
+            body: NativeDemoInput(persona: persona, device: Self.deviceName))
+        try accept(session)
+    }
+
+    private func accept(_ session: NativeSession) throws {
+        try Keychain.save(token: session.token, for: server)
+        token = session.token
+        Task { await signedIn(session.me) }
+    }
+
+    func logout() async {
+        if token != nil { try? await api.run("POST", "/api/auth/logout") }
+        dropSession()
+    }
+
+    /// 401 bet kur → žetonas ištrinamas, prisijungimo langas.
+    func dropSession() {
+        Keychain.delete(for: server)
+        token = nil
+        me = nil
+        sites = []
+        phase = .login
+    }
+
+    /// Bendra klaidų tvarka: 401 — atsijungti, 403 be rolių — laukti prieigos.
+    func handle(_ error: Error) {
+        guard let e = error as? APIError else { return }
+        if e.status == 401 { dropSession() }
+    }
+
+    func switchServer(_ next: ServerEnvironment) async {
+        guard next != server else { return }
+        server = next
+        me = nil
+        sites = []
+        siteId = nil
+        await start()
+    }
+
+    func changed() { revision += 1 }
+
+    // MARK: - Versijos
+
+    /// „1.2" < „1.10" — skaitiniai komponentai.
+    static func isOlder(_ version: String, than other: String) -> Bool {
+        let a = version.split(separator: ".").map { Int($0) ?? 0 }
+        let b = other.split(separator: ".").map { Int($0) ?? 0 }
+        for i in 0..<max(a.count, b.count) {
+            let x = i < a.count ? a[i] : 0
+            let y = i < b.count ? b[i] : 0
+            if x != y { return x < y }
+        }
+        return false
+    }
+}
+
+/// `UserDefaults` — tik sąsajos nustatymai (docs/04 lentelė). Žetonas — Keychain.
+enum Prefs {
+    static func string(_ key: String) -> String? { UserDefaults.standard.string(forKey: key) }
+
+    static func set(_ key: String, _ value: String?) {
+        if let value { UserDefaults.standard.set(value, forKey: key) } else { UserDefaults.standard.removeObject(forKey: key) }
+    }
+
+    static func bool(_ key: String, default value: Bool) -> Bool {
+        UserDefaults.standard.object(forKey: key) == nil ? value : UserDefaults.standard.bool(forKey: key)
+    }
+
+    static func set(_ key: String, _ value: Bool) { UserDefaults.standard.set(value, forKey: key) }
+
+    /// Paslėpti žmonės / mašinos dienai (`field.hidden.<siteId>.<date>`).
+    static func hidden(_ key: String) -> Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: key) ?? [])
+    }
+
+    static func setHidden(_ key: String, _ ids: Set<String>) {
+        UserDefaults.standard.set(Array(ids).sorted(), forKey: key)
+        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: key + ".at")
+    }
+
+    /// Senesni nei 30 d. paslėpimai išvalomi.
+    static func cleanHidden() {
+        let limit = Date().timeIntervalSince1970 - 30 * 86400
+        for (key, value) in UserDefaults.standard.dictionaryRepresentation()
+        where key.hasSuffix(".at") && (key.hasPrefix("field.hidden.") || key.hasPrefix("machine.hidden.")) {
+            if let at = value as? Double, at < limit {
+                UserDefaults.standard.removeObject(forKey: String(key.dropLast(3)))
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+    }
+}

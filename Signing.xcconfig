@@ -1,0 +1,5 @@
+// Kas pasirašo programėlę. Simuliatoriui nereikia nieko. iPhone'ui ar TestFlight savo Mac'e — komandos ID
+// (developer.apple.com/account → Membership details) į Signing.local.xcconfig šalia (git jo neima):
+//   DEVELOPMENT_TEAM = ABCDE12345
+// CI (GitHub Actions) komandą ir profilį nustato pats (fastlane/Fastfile).
+#include? "Signing.local.xcconfig"

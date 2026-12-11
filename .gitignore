@@ -1,0 +1,23 @@
+# Generuojama (XcodeGen)
+Keliai.xcodeproj/
+Keliai/Info.plist
+
+# Surinkimas
+build/
+DerivedData/
+KeliaiKit/.build/
+KeliaiKit/.swiftpm/
+xcuserdata/
+*.log
+*.ipa
+*.dSYM.zip
+fastlane/report.xml
+fastlane/README.md
+
+# Vietiniai nustatymai ir paslaptys
+*.local.*
+*.p8
+*.p12
+*.mobileprovision
+
+.DS_Store
