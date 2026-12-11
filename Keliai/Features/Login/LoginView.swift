@@ -44,6 +44,18 @@ struct LoginView: View {
 
                 if app.mode?.demo == true { DemoPersonas(busy: $busy, error: $error) }
 
+                VStack(spacing: 10) {
+                    Text("Be Microsoft paskyros — telefono numeriu (SMS kodu):")
+                        .font(.footnote)
+                        .foregroundStyle(Theme.muted)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                    SpaceButton(title: "Kelionės lapas", subtitle: "Mechanizatoriams ir vairuotojams",
+                                icon: "truck.box") { app.space = .lapas }
+                    SpaceButton(title: "Mano savitarna", subtitle: "Valandos, atostogos, dokumentai",
+                                icon: "person.crop.circle") { app.space = .mano }
+                }
+                .padding(.top, 8)
+
                 ServerSwitcher().padding(.top, 12)
                 Text("Versija \(AppModel.appVersion) (\(AppModel.buildNumber))")
                     .font(.caption2)
@@ -76,6 +88,35 @@ struct LoginView: View {
         } catch {
             self.error = "Microsoft prisijungimas nepavyko. Bandykite dar kartą."
         }
+    }
+}
+
+/// Mygtukas, atidarantis kitą programėlės dalį (kelionės lapą ar savitarną).
+struct SpaceButton: View {
+    let title: String
+    let subtitle: String
+    let icon: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: icon)
+                    .font(.title3)
+                    .foregroundStyle(Theme.primary)
+                    .frame(width: 40, height: 40)
+                    .background(Theme.highlight, in: RoundedRectangle(cornerRadius: 10))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.headline).foregroundStyle(Theme.text)
+                    Text(subtitle).font(.caption).foregroundStyle(Theme.muted)
+                }
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(Theme.muted)
+            }
+            .padding(12)
+            .background(.white, in: RoundedRectangle(cornerRadius: 14))
+        }
+        .buttonStyle(.plain)
     }
 }
 

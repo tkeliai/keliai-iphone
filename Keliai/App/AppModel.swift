@@ -16,6 +16,11 @@ enum AppTab: String {
     case people, works, more
 }
 
+/// Kuri programėlės dalis rodoma: sistema (Microsoft), kelionės lapas (SMS arba sistemos sesija) ar savitarna (SMS).
+enum AppSpace: String {
+    case system, lapas, mano
+}
+
 /// Programėlės būsena: serveris, sesija, naudotojas ir bendra lauko būsena (data, objektas) visiems skirtukams.
 @MainActor
 @Observable
@@ -25,6 +30,10 @@ final class AppModel {
     }
 
     var phase: AppPhase = .starting
+    /// Atidaryta dalis; įsimenama (vairuotojas, prisijungęs SMS, kitą kartą iškart patenka į lapą).
+    var space: AppSpace = AppSpace(rawValue: Prefs.string("app.space") ?? "") ?? .system {
+        didSet { Prefs.set("app.space", space.rawValue) }
+    }
     var mode: Mode?
     var me: Me?
     private(set) var token: String?

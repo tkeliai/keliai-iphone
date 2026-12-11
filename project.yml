@@ -59,6 +59,11 @@ targets:
           - CFBundleURLName: lt.tkeliai.keliai
             CFBundleURLSchemes: [keliai]
         ITSAppUsesNonExemptEncryption: false
+        NSLocationWhenInUseUsageDescription: Vieta naudojama artimiausiam objektui ir vietai parinkti bei kelionės lapo įrašams.
+        NSCameraUsageDescription: Kamera naudojama nuotraukoms objekto žurnale, važtaraščiams ir pranešimams.
+        NSPhotoLibraryUsageDescription: Nuotraukos pridedamos prie objekto žurnalo įrašų ir pranešimų.
+        NSMicrophoneUsageDescription: Mikrofonas naudojamas balsu diktuojant įrašus.
+        NSSpeechRecognitionUsageDescription: Kalbos atpažinimas naudojamas balsu diktuojant įrašus.
     dependencies:
       - package: KeliaiKit
   KeliaiTests:

@@ -49,23 +49,68 @@ public struct APIError: Error, LocalizedError, Equatable, Sendable {
     }
 }
 
+/// Kaip užklausa prisistato serveriui.
+public enum Credential: Sendable, Equatable {
+    /// Be sesijos (prisijungimas, `auth/mode`).
+    case none
+    /// Sistemos sesija (Microsoft): antraštė `X-Keliai-Session` — serveris tada slapukų nežiūri.
+    case session(String)
+    /// SMS sesija kaip naršyklėje: slapukas (`dsid` — kelionės lapas, `msid` — savitarna). Žetonas saugomas
+    /// Keychain, slapukas siunčiamas rankomis (URLSession slapukų nesaugo ir nesiunčia).
+    case cookie(name: String, value: String)
+}
+
 /// HTTP klientas vienam serveriui ir vienai sesijai. Nekintamas — pasikeitus žetonui kuriamas naujas.
 public struct APIClient: Sendable {
     public let baseURL: URL
-    public let token: String?
+    public let credential: Credential
+    /// Papildomos antraštės (pvz. `X-Keliai-Lapas`, `X-Keliai-Staff`, `X-Keliai-Self`).
+    public let headers: [String: String]
     /// `ios/1.0.0 (7)` — antraštė `X-Keliai-Client`.
     public let client: String
     let session: URLSession
 
-    public init(baseURL: URL, token: String?, client: String, session: URLSession = .shared) {
+    public init(baseURL: URL, credential: Credential, headers: [String: String] = [:], client: String,
+                session: URLSession = .shared) {
         self.baseURL = baseURL
-        self.token = token
+        self.credential = credential
+        self.headers = headers
         self.client = client
         self.session = session
     }
 
+    /// Sistemos sesija (`X-Keliai-Session`) arba be sesijos.
+    public init(baseURL: URL, token: String?, client: String, session: URLSession = .shared) {
+        self.init(baseURL: baseURL, credential: token.map { .session($0) } ?? .none, client: client, session: session)
+    }
+
+    public var token: String? {
+        if case let .session(t) = credential { return t }
+        return nil
+    }
+
     public func with(token: String?) -> APIClient {
-        APIClient(baseURL: baseURL, token: token, client: client, session: session)
+        APIClient(baseURL: baseURL, credential: token.map { .session($0) } ?? .none, headers: headers, client: client,
+                  session: session)
+    }
+
+    public func with(credential: Credential) -> APIClient {
+        APIClient(baseURL: baseURL, credential: credential, headers: headers, client: client, session: session)
+    }
+
+    /// Tas pats klientas su papildomomis (arba pakeistomis) antraštėmis.
+    public func adding(headers extra: [String: String]) -> APIClient {
+        APIClient(baseURL: baseURL, credential: credential, headers: headers.merging(extra) { $1 }, client: client,
+                  session: session)
+    }
+
+    /// `https://host[:port]` — `Origin` antraštei (serveris ne-GET užklausas be sesijos antraštės priima tik iš savo kilmės).
+    public var origin: String {
+        var c = URLComponents()
+        c.scheme = baseURL.scheme
+        c.host = baseURL.host
+        c.port = baseURL.port
+        return c.string ?? ""
     }
 
     public func url(_ path: String, query: [String: String] = [:]) -> URL {
@@ -85,7 +130,20 @@ public struct APIClient: Sendable {
         r.setValue("application/json", forHTTPHeaderField: "Accept")
         r.setValue("lt", forHTTPHeaderField: "Accept-Language")
         r.setValue(client, forHTTPHeaderField: "X-Keliai-Client")
-        if let token { r.setValue(token, forHTTPHeaderField: "X-Keliai-Session") }
+        // Slapukus valdome patys: URLSession jų nesaugo ir nesiunčia (žetonai — tik Keychain).
+        r.httpShouldHandleCookies = false
+        switch credential {
+        case .none:
+            break
+        case let .session(token):
+            r.setValue(token, forHTTPHeaderField: "X-Keliai-Session")
+        case let .cookie(name, value):
+            r.setValue("\(name)=\(value)", forHTTPHeaderField: "Cookie")
+        }
+        if !["GET", "HEAD", "OPTIONS"].contains(method), token == nil {
+            r.setValue(origin, forHTTPHeaderField: "Origin")
+        }
+        for (k, v) in headers { r.setValue(v, forHTTPHeaderField: k) }
         if let body {
             r.httpBody = body
             if let contentType { r.setValue(contentType, forHTTPHeaderField: "Content-Type") }
@@ -95,15 +153,38 @@ public struct APIClient: Sendable {
 
     /// Siunčia užklausą; 2xx → kūnas, kita — `APIError`.
     public func perform(_ request: URLRequest) async throws -> Data {
+        try await performResponse(request).0
+    }
+
+    /// Kaip `perform`, bet grąžina ir atsakymą (antraštėms, pvz. `Set-Cookie`).
+    public func performResponse(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await load(request)
         } catch {
             throw APIError.offline
         }
-        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-        guard (200..<300).contains(status) else { throw APIError.from(status: status, data: data) }
-        return data
+        guard let http = response as? HTTPURLResponse else { throw APIError.offline }
+        guard (200..<300).contains(http.statusCode) else { throw APIError.from(status: http.statusCode, data: data) }
+        return (data, http)
+    }
+
+    /// Slapuko reikšmė iš atsakymo `Set-Cookie` (pvz. `dsid` po SMS kodo patikros); tuščia reikšmė — `nil`.
+    public static func cookie(_ name: String, in response: HTTPURLResponse) -> String? {
+        var fields: [String: String] = [:]
+        for (k, v) in response.allHeaderFields {
+            if let k = k as? String, let v = v as? String { fields[k] = v }
+        }
+        let url = response.url ?? URL(string: "https://localhost")!
+        let value = HTTPCookie.cookies(withResponseHeaderFields: fields, for: url).first { $0.name == name }?.value
+        return value?.isEmpty == false ? value : nil
+    }
+
+    /// JSON užklausa, kurios atsakymas nustato slapuką: grąžina kūną ir slapuko reikšmę (SMS prisijungimas).
+    public func sendCapturing<T: Decodable>(_ method: String, _ path: String, body: some Encodable, cookie name: String,
+                                            as type: T.Type = T.self) async throws -> (T, String?) {
+        let (data, response) = try await performResponse(request(method, path, body: try JSONEncoder().encode(body)))
+        return (try Self.decode(type, data), Self.cookie(name, in: response))
     }
 
     private func load(_ request: URLRequest) async throws -> (Data, URLResponse) {

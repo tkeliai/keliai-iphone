@@ -31,22 +31,41 @@ struct RootView: View {
                     ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 case let .unreachable(message):
                     UnreachableView(message: message)
-                case .login:
-                    LoginView()
-                case .waiting:
-                    WaitingAccessView()
                 case let .updateRequired(url):
                     UpdateRequiredView(url: url)
-                case .ready:
-                    if app.showHome {
-                        HomeView()
-                    } else {
-                        MainTabs()
+                default:
+                    switch app.space {
+                    case .lapas:
+                        LapasRoot()
+                    case .mano:
+                        ManoRoot()
+                    case .system:
+                        SystemRoot()
                     }
                 }
             }
         }
         .background(Theme.background)
+    }
+}
+
+/// Sistemos dalis (Microsoft prisijungimas).
+struct SystemRoot: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        switch app.phase {
+        case .waiting:
+            WaitingAccessView()
+        case .ready:
+            if app.showHome {
+                HomeView()
+            } else {
+                MainTabs()
+            }
+        default:
+            LoginView()
+        }
     }
 }
 

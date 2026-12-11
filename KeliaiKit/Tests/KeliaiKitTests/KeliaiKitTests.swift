@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Testing
 @testable import KeliaiKit
 
@@ -205,5 +208,35 @@ import Testing
         #expect(r.url?.absoluteString == "https://app-dev.tkeliai.lt/api/field/day?date=2026-12-11&siteId=s")
         #expect(r.value(forHTTPHeaderField: "X-Keliai-Session") == "t")
         #expect(r.value(forHTTPHeaderField: "X-Keliai-Client") == "ios/1.0.0 (1)")
+        #expect(r.value(forHTTPHeaderField: "Origin") == nil)
+        #expect(api.request("PUT", "/api/timesheet/cell").value(forHTTPHeaderField: "Origin") == nil)
+    }
+
+    @Test func cookieSessionSendsCookieAndOrigin() {
+        let api = APIClient(baseURL: URL(string: "https://app-dev.tkeliai.lt")!, credential: .cookie(name: "dsid", value: "abc"),
+                            headers: ["X-Keliai-Lapas": "2"], client: "ios/1.0.0 (1)")
+            .adding(headers: ["X-Keliai-Staff": "0"])
+        let get = api.request("GET", "/api/driver/day")
+        #expect(get.value(forHTTPHeaderField: "Cookie") == "dsid=abc")
+        #expect(get.value(forHTTPHeaderField: "X-Keliai-Session") == nil)
+        #expect(get.value(forHTTPHeaderField: "Origin") == nil)
+        #expect(get.value(forHTTPHeaderField: "X-Keliai-Lapas") == "2")
+        #expect(get.value(forHTTPHeaderField: "X-Keliai-Staff") == "0")
+        #expect(get.httpShouldHandleCookies == false)
+        let post = api.request("POST", "/api/driver/events")
+        #expect(post.value(forHTTPHeaderField: "Origin") == "https://app-dev.tkeliai.lt")
+        let login = APIClient(baseURL: URL(string: "https://app-dev.tkeliai.lt")!, token: nil, client: "x")
+            .request("POST", "/api/self/auth/code")
+        #expect(login.value(forHTTPHeaderField: "Origin") == "https://app-dev.tkeliai.lt")
+        #expect(login.value(forHTTPHeaderField: "Cookie") == nil)
+    }
+
+    @Test func readsSetCookie() {
+        let url = URL(string: "https://app-dev.tkeliai.lt/api/driver/auth/verify")!
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: [
+            "Set-Cookie": "dsid=tok123; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=31536000",
+        ])!
+        #expect(APIClient.cookie("dsid", in: response) == "tok123")
+        #expect(APIClient.cookie("msid", in: response) == nil)
     }
 }

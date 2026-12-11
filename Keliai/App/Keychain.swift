@@ -1,20 +1,26 @@
 import Foundation
 import Security
 
-/// Sesijos žetonas — tik Keychain, tik šiame įrenginyje (be iCloud sinchronizacijos), atskirai kiekvienam serveriui.
-enum Keychain {
-    private static let service = "lt.tkeliai.keliai.session"
+/// Kurios sesijos žetonas: sistemos (Microsoft), kelionės lapo (SMS, `dsid`) ar savitarnos (SMS, `msid`).
+enum SessionKind: String {
+    case system = "session"
+    case lapas
+    case mano
+}
 
-    private static func query(_ server: ServerEnvironment) -> [String: Any] {
+/// Sesijos žetonas — tik Keychain, tik šiame įrenginyje (be iCloud sinchronizacijos), atskirai kiekvienam serveriui
+/// ir kiekvienai sesijos rūšiai.
+enum Keychain {
+    private static func query(_ server: ServerEnvironment, _ kind: SessionKind) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
+            kSecAttrService as String: "lt.tkeliai.keliai.\(kind.rawValue)",
             kSecAttrAccount as String: server.host,
         ]
     }
 
-    static func token(for server: ServerEnvironment) -> String? {
-        var q = query(server)
+    static func token(for server: ServerEnvironment, _ kind: SessionKind = .system) -> String? {
+        var q = query(server, kind)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var item: CFTypeRef?
@@ -22,9 +28,9 @@ enum Keychain {
         return String(data: data, encoding: .utf8)
     }
 
-    static func save(token: String, for server: ServerEnvironment) throws {
-        delete(for: server)
-        var q = query(server)
+    static func save(token: String, for server: ServerEnvironment, _ kind: SessionKind = .system) throws {
+        delete(for: server, kind)
+        var q = query(server, kind)
         q[kSecValueData as String] = Data(token.utf8)
         q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         let status = SecItemAdd(q as CFDictionary, nil)
@@ -34,7 +40,7 @@ enum Keychain {
         }
     }
 
-    static func delete(for server: ServerEnvironment) {
-        SecItemDelete(query(server) as CFDictionary)
+    static func delete(for server: ServerEnvironment, _ kind: SessionKind = .system) {
+        SecItemDelete(query(server, kind) as CFDictionary)
     }
 }
