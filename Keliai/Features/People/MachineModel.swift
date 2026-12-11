@@ -42,7 +42,7 @@ final class MachineModel {
             day = next
             loadError = nil
             unavailable = false
-        } catch let error as APIError where error.status == 404 || error.status == 403 {
+        } catch let error as APIError where error.isModuleOff || error.status == 403 {
             unavailable = true
         } catch {
             if Task.isCancelled { return }

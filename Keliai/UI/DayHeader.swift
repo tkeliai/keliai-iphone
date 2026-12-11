@@ -104,6 +104,9 @@ struct DayScreen<Toolbar: View, Content: View>: View {
             if let error = app.sitesError, app.sites.isEmpty {
                 ErrorBanner(message: error) { Task { await app.loadSites() } }.padding(12)
                 Spacer()
+            } else if !app.sitesLoaded && app.sitesError == nil {
+                ProgressView().frame(maxWidth: .infinity).padding(24)
+                Spacer()
             } else if app.siteId == nil && !app.sites.isEmpty {
                 Spacer()
             } else if app.sites.isEmpty && app.sitesError == nil && app.siteId == nil {

@@ -40,6 +40,8 @@ final class AppModel {
     var date = LocalDate.today()
     var sites: [Site] = []
     var sitesError: String?
+    /// Objektų sąrašas bent kartą įkeltas (iki tol — ne „objektų nėra“, o įkėlimas).
+    var sitesLoaded = false
     var siteId: String? = Prefs.string("field.site") {
         didSet { Prefs.set("field.site", siteId) }
     }
@@ -76,6 +78,7 @@ final class AppModel {
 
     func start() async {
         phase = .starting
+        Prefs.cleanHidden()
         token = Keychain.token(for: server)
         do {
             let mode: Mode = try await api.get("/api/auth/mode")
@@ -135,6 +138,7 @@ final class AppModel {
             let ws: Workspace = try await api.get("/api/workspace", query: ["month": date.monthString, "page": "1"])
             sites = ws.sites
             sitesError = nil
+            sitesLoaded = true
             if siteId == nil || !ws.sites.contains(where: { $0.id == siteId }) {
                 siteId = Rules.defaultSite(ws.sites)?.id
             }
@@ -177,13 +181,29 @@ final class AppModel {
         token = nil
         me = nil
         sites = []
+        sitesLoaded = false
         phase = .login
     }
 
     /// Bendra klaidų tvarka: 401 — atsijungti, 403 be rolių — laukti prieigos.
     func handle(_ error: Error) {
         guard let e = error as? APIError else { return }
-        if e.status == 401 { dropSession() }
+        if e.status == 401 {
+            dropSession()
+        } else if e.status == 403 && phase == .ready {
+            Task { await recheckAccess() }
+        }
+    }
+
+    /// 403: jei rolės atimtos — „Laukiama prieigos“. Kitaip (nėra teisės tik šiam veiksmui) nieko nekeičia.
+    private var recheckingAccess = false
+    private func recheckAccess() async {
+        guard !recheckingAccess else { return }
+        recheckingAccess = true
+        defer { recheckingAccess = false }
+        guard let me: Me = try? await api.get("/api/auth/me") else { return }
+        self.me = me
+        if me.roles.isEmpty { phase = .waiting }
     }
 
     func switchServer(_ next: ServerEnvironment) async {
@@ -191,6 +211,7 @@ final class AppModel {
         server = next
         me = nil
         sites = []
+        sitesLoaded = false
         siteId = nil
         await start()
     }

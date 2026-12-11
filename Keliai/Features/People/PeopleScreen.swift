@@ -54,7 +54,7 @@ struct PeopleScreen: View {
             } else if let siteId = app.siteId {
                 List {
                     PeopleSiteSection(siteId: siteId, title: nil)
-                    if app.has("machinery") { MachineSection(siteId: siteId) }
+                    if app.has("machinery") { MachineSection(siteId: siteId).id("\(siteId)|\(app.date)") }
                 }
                 .listStyle(.insetGrouped)
                 .scrollContentBackground(.hidden)
@@ -245,7 +245,7 @@ private struct PersonRow: View {
         }
         .buttonStyle(.borderless)
         .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-            if !p.isSelf && !off {
+            if !p.isSelf && !model.busy && !model.locked && !p.isLocked {
                 Button("Pašalinti") { Task { await model.remove(app, p) } }
                     .tint(Theme.header)
             }
@@ -325,7 +325,7 @@ private struct CrewTimeSheet: View {
                     TimeRangePicker(startTime: common?.startTime, endTime: common?.endTime,
                                     minutes: common?.minutes ?? 0, max: Rules.maxDayMinutes,
                                     disabled: model.busy,
-                                    saveLabel: "Įrašyti visiems (\(model.crew.filter { !$0.isLocked }.count))") { minutes, start, end in
+                                    saveLabel: "Įrašyti visiems (\(model.setAllCount(app, minutes: common?.minutes ?? 480)))") { minutes, start, end in
                         Task { await model.setAll(app, minutes: minutes, times: .set(start: start, end: end)) }
                         dismiss()
                     }

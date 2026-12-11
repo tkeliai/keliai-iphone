@@ -285,6 +285,7 @@ struct WorksListView: View {
     @State private var editingOpen = false
     @State private var text = ""
     @State private var flash: String?
+    @State private var inputError: String?
 
     init(works: [FieldWork], behind: [FieldWork], others: [FieldWork], overrides: [String: Double],
          disabled: Bool, onDone: @escaping (FieldWork, Double) -> Void,
@@ -378,6 +379,7 @@ struct WorksListView: View {
         let m = derive()
         VStack(alignment: .leading, spacing: 10) {
             header(m)
+            if let inputError { ErrorBanner(message: inputError) }
             if !m.hasPlan {
                 Text("Šiai dienai plano nėra — pasirinkite darbus arba suplanuokite kompiuteryje (Objektai → objektas → Planas).")
                     .font(.caption)
@@ -600,7 +602,11 @@ struct WorksListView: View {
         guard let w = editingWork else { return }
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         let parsed: Double? = trimmed.isEmpty ? 0 : Rules.parseNumber(trimmed)
-        guard let n = parsed, n >= 0 else { return }
+        guard let n = parsed, n >= 0 else {
+            inputError = "Neteisingas kiekis „\(trimmed)“ — įveskite skaičių, pvz. 12,5."
+            return
+        }
+        inputError = nil
         let value = Rules.round4(n)
         if value != w.doneQty { commit(w, value) }
     }
