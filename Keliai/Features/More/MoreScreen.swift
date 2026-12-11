@@ -7,12 +7,36 @@ struct MoreScreen: View {
     @Environment(\.openURL) private var openURL
 
     @State private var reporting = false
+    /// Atidarytas modulio ekranas (veb „Daugiau" eilutės).
+    @State private var screen: ModuleScreen?
+    @State private var hasMyHours = false
+    @State private var reminders = 0
 
     var body: some View {
         NavigationStack {
             List {
                 Section {
                     userCard
+                }
+                Section {
+                    if app.has("field") && hasMyHours {
+                        row("Mano valandos", "clock") { screen = .myHours }
+                    }
+                    if app.has("audit") {
+                        row("Mano veiksmai", "clock.arrow.circlepath") { screen = .myActions }
+                    }
+                    if app.has("reminders") {
+                        row(reminders > 0 ? "Priminimai (\(reminders))" : "Priminimai", "bell") { screen = .reminders }
+                    }
+                    if app.has("tasks") {
+                        row("Užduotys", "checklist") { screen = .tasks }
+                    }
+                    if app.has("waybills") {
+                        row("Kelionės lapai", "fuelpump") { screen = .waybills }
+                    }
+                    if app.has("ivaz") {
+                        row("Važtaraščiai (i.VAZ)", "doc.text") { screen = .ivaz }
+                    }
                 }
                 Section {
                     if app.has("feedback") {
@@ -23,6 +47,16 @@ struct MoreScreen: View {
                         row("Piloto instrukcija", "book", external: true) { openWeb("m/pilotas") }
                     }
                     row("Kompiuterio versija", "desktopcomputer", external: true) { openURL(app.server.url) }
+                }
+                if app.has("selfservice") || app.has("drivers") {
+                    Section {
+                        if app.has("selfservice") {
+                            row("Mano savitarna", "person.crop.circle") { app.space = .mano }
+                        }
+                        if app.has("drivers") {
+                            row("Kelionės lapas (vairuotojams)", "steeringwheel") { app.space = .lapas }
+                        }
+                    }
                 }
                 Section {
                     row((app.mode?.demo ?? false) ? "Keisti demonstracinę rolę" : "Atsijungti",
@@ -54,6 +88,8 @@ struct MoreScreen: View {
             }
         }
         .sheet(isPresented: $reporting) { FeedbackSheet() }
+        .fullScreenCover(item: $screen) { ModuleHost(screen: $0) }
+        .task(id: "\(app.revision)|\(screen == nil)") { await loadHints() }
         // Paskutinis darbo ekranas — apie jį pranešama iš „Daugiau" (veb `m.work`).
         .onChange(of: app.tab) { _, tab in
             if tab == .people { Prefs.set("m.work", "zmones") }
@@ -109,6 +145,22 @@ struct MoreScreen: View {
 
     private func openWeb(_ path: String) {
         openURL(app.server.url.appendingPathComponent(path))
+    }
+
+    /// Eilutės „Mano valandos" ir priminimų skaičius — klaidos nerodomos.
+    private func loadHints() async {
+        let api = app.api
+        let date = LocalDate.today().description
+        // Tik su lauko moduliu ir susietam su darbuotojo kortele (kaip vebe).
+        if app.has("field"),
+           let d = try? await api.get("/api/field/my-day", query: ["date": date], as: MyDay.self) {
+            hasMyHours = d.employee != nil
+        } else if !app.has("field") {
+            hasMyHours = false
+        }
+        if app.has("reminders"), let r = try? await api.get("/api/reminders", as: Reminders.self) {
+            reminders = r.items.count
+        }
     }
 }
 

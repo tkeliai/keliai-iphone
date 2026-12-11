@@ -8,10 +8,13 @@ public struct APIError: Error, LocalizedError, Equatable, Sendable {
     /// HTTP kodas; 0 — nėra ryšio / laiko riba.
     public let status: Int
     public let message: String
+    /// Serverio klaidos kodas (pvz. `LAPAS_UPDATE_REQUIRED`), jei yra.
+    public let code: String?
 
-    public init(status: Int, message: String) {
+    public init(status: Int, message: String, code: String? = nil) {
         self.status = status
         self.message = message
+        self.code = code
     }
 
     public var errorDescription: String? { message }
@@ -22,11 +25,15 @@ public struct APIError: Error, LocalizedError, Equatable, Sendable {
     /// Modulis išjungtas — skirtuką slėpti, klaidos nerodyti.
     public var isModuleOff: Bool { status == 404 && message == "Modulis išjungtas." }
 
-    /// Klaidos kūnas `{statusCode, message}`; `message` gali būti eilučių masyvas.
+    /// Klaidos kūnas `{statusCode, message, code?}`; `message` gali būti eilučių masyvas.
     public static func from(status: Int, data: Data) -> APIError {
         struct Body: Decodable {
             let message: Message?
         }
+        struct Coded: Decodable {
+            let code: String?
+        }
+        let code = (try? JSONDecoder().decode(Coded.self, from: data))?.code
         enum Message: Decodable {
             case one(String)
             case many([String])
@@ -41,11 +48,11 @@ public struct APIError: Error, LocalizedError, Equatable, Sendable {
         case let .many(list): list.joined(separator: "; ")
         case nil: nil
         }
-        if let text, !text.isEmpty { return APIError(status: status, message: text) }
-        if status >= 500 { return APIError(status: status, message: "Vidinė klaida. Bandykite vėliau.") }
-        if status == 401 { return APIError(status: status, message: "Prisijunkite iš naujo.") }
-        if status == 413 { return APIError(status: status, message: "Per didelis failas.") }
-        return APIError(status: status, message: generic)
+        if let text, !text.isEmpty { return APIError(status: status, message: text, code: code) }
+        if status >= 500 { return APIError(status: status, message: "Vidinė klaida. Bandykite vėliau.", code: code) }
+        if status == 401 { return APIError(status: status, message: "Prisijunkite iš naujo.", code: code) }
+        if status == 413 { return APIError(status: status, message: "Per didelis failas.", code: code) }
+        return APIError(status: status, message: generic, code: code)
     }
 }
 
@@ -171,13 +178,49 @@ public struct APIClient: Sendable {
 
     /// Slapuko reikšmė iš atsakymo `Set-Cookie` (pvz. `dsid` po SMS kodo patikros); tuščia reikšmė — `nil`.
     public static func cookie(_ name: String, in response: HTTPURLResponse) -> String? {
-        var fields: [String: String] = [:]
+        var value: String?
         for (k, v) in response.allHeaderFields {
-            if let k = k as? String, let v = v as? String { fields[k] = v }
+            guard let k = k as? String, k.lowercased() == "set-cookie", let v = v as? String else { continue }
+            if let found = cookie(name, inHeader: v) { value = found }
         }
-        let url = response.url ?? URL(string: "https://localhost")!
-        let value = HTTPCookie.cookies(withResponseHeaderFields: fields, for: url).first { $0.name == name }?.value
         return value?.isEmpty == false ? value : nil
+    }
+
+    /// Slapuko reikšmė iš sujungtos `Set-Cookie` antraštės (keli slapukai per kablelį). Kablelis `Expires`
+    /// datoje („Wed, 21 Oct 2026 …") slapukų neskiria. Jei vardas kartojasi — galioja paskutinis.
+    static func cookie(_ name: String, inHeader header: String) -> String? {
+        var cookies: [String] = []
+        var current = ""
+        let parts = header.components(separatedBy: ",")
+        for (i, part) in parts.enumerated() {
+            if i > 0, startsCookie(part) {
+                cookies.append(current)
+                current = part
+            } else {
+                current = i == 0 ? part : current + "," + part
+            }
+        }
+        cookies.append(current)
+        var value: String?
+        for text in cookies {
+            let pair = (text.components(separatedBy: ";").first ?? "").trimmingCharacters(in: .whitespaces)
+            guard let eq = pair.firstIndex(of: "=") else { continue }
+            guard pair[pair.startIndex..<eq].trimmingCharacters(in: .whitespaces) == name else { continue }
+            var found = pair[pair.index(after: eq)...].trimmingCharacters(in: .whitespaces)
+            if found.count >= 2, found.hasPrefix("\""), found.hasSuffix("\"") {
+                found = String(found.dropFirst().dropLast())
+            }
+            value = found
+        }
+        return value
+    }
+
+    /// Ar teksto dalis po kablelio pradeda naują slapuką (`vardas=…` iki pirmo `;`).
+    private static func startsCookie(_ part: String) -> Bool {
+        let head = (part.components(separatedBy: ";").first ?? "").trimmingCharacters(in: .whitespaces)
+        guard let eq = head.firstIndex(of: "=") else { return false }
+        let key = head[head.startIndex..<eq]
+        return !key.isEmpty && !key.contains(" ")
     }
 
     /// JSON užklausa, kurios atsakymas nustato slapuką: grąžina kūną ir slapuko reikšmę (SMS prisijungimas).

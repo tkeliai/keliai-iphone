@@ -202,6 +202,19 @@ import Testing
         #expect(APIError.from(status: 404, data: Data(#"{"message":"Modulis išjungtas."}"#.utf8)).isModuleOff)
     }
 
+    @Test func errorCode() {
+        let body = Data(#"{"statusCode":409,"code":"LAPAS_UPDATE_REQUIRED","message":"Atnaujinkite puslapį"}"#.utf8)
+        let e = APIError.from(status: 409, data: body)
+        #expect(e.code == "LAPAS_UPDATE_REQUIRED")
+        #expect(e.message == "Atnaujinkite puslapį")
+        #expect(APIError.from(status: 409, data: Data(#"{"message":"Laikotarpis užrakintas."}"#.utf8)).code == nil)
+        #expect(APIError.from(status: 500, data: Data()).code == nil)
+        #expect(APIError(status: 0, message: "x") == APIError(status: 0, message: "x", code: nil))
+        #expect(DriverRules.isUpdateRequired(e))
+        #expect(!DriverRules.isUpdateRequired(APIError(status: 409, message: "Atnaujinkite puslapį")))
+        #expect(!DriverRules.isUpdateRequired(APIError(status: 401, message: "x", code: "LAPAS_UPDATE_REQUIRED")))
+    }
+
     @Test func buildsURLWithQuery() {
         let api = APIClient(baseURL: URL(string: "https://app-dev.tkeliai.lt")!, token: "t", client: "ios/1.0.0 (1)")
         let r = api.request("GET", "/api/field/day", query: ["siteId": "s", "date": "2026-12-11"])
@@ -238,5 +251,22 @@ import Testing
         ])!
         #expect(APIClient.cookie("dsid", in: response) == "tok123")
         #expect(APIClient.cookie("msid", in: response) == nil)
+    }
+
+    /// Keli slapukai vienoje antraštėje; `Expires` datoje — kablelis.
+    @Test func readsCombinedSetCookie() {
+        let header = "lapas_out=; Path=/; Expires=Thu, 01 Jan 1970 00:00:00 GMT; HttpOnly, "
+            + "dsid=tok123; Path=/; Expires=Wed, 21 Oct 2026 07:28:00 GMT; HttpOnly; Secure; SameSite=Lax, "
+            + "pbid=b-1; Max-Age=31536000; Path=/"
+        let url = URL(string: "https://app-dev.tkeliai.lt/api/driver/auth/verify")!
+        let response = HTTPURLResponse(url: url, statusCode: 200, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Set-Cookie": header])!
+        #expect(APIClient.cookie("dsid", in: response) == "tok123")
+        #expect(APIClient.cookie("pbid", in: response) == "b-1")
+        #expect(APIClient.cookie("lapas_out", in: response) == nil)
+        #expect(APIClient.cookie("Path", in: response) == nil)
+        #expect(APIClient.cookie("dsid", inHeader: "dsid=old; Path=/,dsid=new; Path=/") == "new")
+        #expect(APIClient.cookie("dsid", inHeader: "a=1; Expires=Wed, 21 Oct 2026 07:28:00 GMT") == nil)
+        #expect(APIClient.cookie("dsid", inHeader: "dsid=\"q\"; Path=/") == "q")
     }
 }

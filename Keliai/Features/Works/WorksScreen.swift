@@ -8,6 +8,8 @@ struct WorksScreen: View {
 
     /// Pasirinkta šiame ekrane; `nil` — iš nustatymų (`field.works`) arba numatytoji pagal pareigas.
     @State private var scopeChoice: String?
+    /// „Diena | Savaitė" (`field.works.view`); numatytasis — savaitė, kaip vebe.
+    @State private var viewChoice: String?
     @State private var day: FieldDay?
     @State private var multi: FieldWorks?
     @State private var multiScope = ""
@@ -17,6 +19,8 @@ struct WorksScreen: View {
     @State private var overrides: [String: Double] = [:]
     @State private var saving = 0
     @State private var saveSeq = 0
+    /// Eilutės, kurių kiekis dabar rašomas: kol neatsakyta, antro rašymo nepradedame.
+    @State private var writing: Set<String> = []
 
     private struct LoadParams: Equatable {
         let scope: String
@@ -39,6 +43,19 @@ struct WorksScreen: View {
             set: { value in
                 scopeChoice = value
                 Prefs.set("field.works", value)
+            })
+    }
+
+    private var view: String {
+        (viewChoice ?? Prefs.string("field.works.view")) == "day" ? "day" : "week"
+    }
+
+    private var viewBinding: Binding<String> {
+        Binding(
+            get: { view },
+            set: { value in
+                viewChoice = value
+                Prefs.set("field.works.view", value)
             })
     }
 
@@ -72,21 +89,26 @@ struct WorksScreen: View {
     }
 
     var body: some View {
-        DayScreen {
+        DayScreen(weekly: view == "week") {
+            Segmented(options: [("day", "Diena"), ("week", "Savaitė")], selection: viewBinding)
             Segmented(options: scopeOptions, selection: scopeBinding)
         } content: {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        if let saveError {
-                            ErrorBanner(message: saveError)
+            if view == "week" {
+                WorksWeekView(scope: scope)
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 12) {
+                            if let saveError {
+                                ErrorBanner(message: saveError)
+                            }
+                            lists(proxy)
                         }
-                        lists(proxy)
+                        .padding(12)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .refreshable { await Task { await load() }.value }
                 }
-                .refreshable { await Task { await load() }.value }
             }
         }
         .task(id: loadKey) { await load() }
@@ -145,7 +167,7 @@ struct WorksScreen: View {
         if d.estimateId != nil || !d.works.isEmpty || !d.behindWorks.isEmpty {
             WorksListView(
                 works: d.works, behind: d.behindWorks, others: d.otherWorks, overrides: overrides,
-                disabled: d.locked,
+                disabled: d.locked, date: d.date, writing: writing,
                 onDone: { work, quantity in save(work, quantity, date: d.date) },
                 onReveal: { id in reveal(id, proxy) })
                 // Objektas ir diena: pasikeitus — nauja būsena (pasirinkti darbai, ✓ tikslai).
@@ -170,7 +192,7 @@ struct WorksScreen: View {
                     siteTitle(s)
                     WorksListView(
                         works: s.works, behind: s.behindWorks, others: [], overrides: overrides,
-                        disabled: s.locked,
+                        disabled: s.locked, date: m.date, writing: writing,
                         onDone: { work, quantity in save(work, quantity, date: m.date) },
                         onReveal: { id in reveal(id, proxy) })
                         .id("\(s.siteId).\(m.date)")
@@ -224,6 +246,9 @@ struct WorksScreen: View {
     /// `PUT /api/field/progress` nustato dienos kiekį (0 — pašalinti). Reikšmė rodoma iškart.
     private func save(_ work: FieldWork, _ quantity: Double, date: String) {
         let id = work.estimateLineId
+        // Du lygiagretūs rašymai tai pačiai eilutei gali atsakyti ne ta tvarka — antras nepriimamas.
+        guard !writing.contains(id) else { return }
+        writing.insert(id)
         let previous = overrides[id]
         overrides[id] = quantity
         saveError = nil
@@ -234,9 +259,11 @@ struct WorksScreen: View {
             do {
                 try await app.api.run("PUT", "/api/field/progress", body: input)
                 saving -= 1
+                writing.remove(id)
                 app.changed()
             } catch {
                 saving -= 1
+                writing.remove(id)
                 if overrides[id] == quantity { overrides[id] = previous }
                 app.handle(error)
                 saveError = (error as? APIError)?.message ?? error.localizedDescription
@@ -271,6 +298,10 @@ struct WorksListView: View {
     let others: [FieldWork]
     let overrides: [String: Double]
     let disabled: Bool
+    /// Rodoma diena (`YYYY-MM-DD…`) — eilutės iki fakto sulyginimo dienos nekeičiamos.
+    let date: String
+    /// Eilutės, kurių kiekis dabar rašomas.
+    let writing: Set<String>
     let onDone: (FieldWork, Double) -> Void
     let onReveal: (String) -> Void
 
@@ -288,13 +319,15 @@ struct WorksListView: View {
     @State private var inputError: String?
 
     init(works: [FieldWork], behind: [FieldWork], others: [FieldWork], overrides: [String: Double],
-         disabled: Bool, onDone: @escaping (FieldWork, Double) -> Void,
-         onReveal: @escaping (String) -> Void) {
+         disabled: Bool, date: String, writing: Set<String>,
+         onDone: @escaping (FieldWork, Double) -> Void, onReveal: @escaping (String) -> Void) {
         self.works = works
         self.behind = behind
         self.others = others
         self.overrides = overrides
         self.disabled = disabled
+        self.date = date
+        self.writing = writing
         self.onDone = onDone
         self.onReveal = onReveal
         var open = Set<String>()
@@ -305,6 +338,12 @@ struct WorksListView: View {
     /// Visiškai atliktas pagal sąmatą.
     static func isFinished(_ w: FieldWork) -> Bool {
         w.contractQty > 0 && Rules.round4(w.doneTotalQty) >= w.contractQty
+    }
+
+    /// Faktas sulygintas pagal matavimą iki šios dienos — keisti gali tik vadovas (`lineDayClosed`).
+    private func measured(_ w: FieldWork) -> Bool {
+        guard let until = w.lockedUntil else { return false }
+        return String(date.prefix(10)) <= String(until.prefix(10))
     }
 
     private struct Derived {
@@ -485,8 +524,10 @@ struct WorksListView: View {
     private func dayRow(_ w: FieldWork) -> some View {
         let target = Rules.doneTarget(w, behindTarget: behindTargets[w.estimateLineId])
         let done = target != nil && w.doneQty == target
+        let closed = measured(w)
         return WorkDayRow(
-            work: w, done: done, disabled: disabled, highlighted: flash == w.estimateLineId,
+            work: w, done: done, disabled: disabled || closed, busy: writing.contains(w.estimateLineId),
+            note: closed ? "sulyginta" : nil, highlighted: flash == w.estimateLineId,
             onCheck: {
                 if let target {
                     commit(w, done ? 0 : target)
@@ -586,13 +627,13 @@ struct WorksListView: View {
     // MARK: Veiksmai
 
     private func commit(_ w: FieldWork, _ quantity: Double) {
-        guard !disabled else { return }
+        guard !disabled, !measured(w), !writing.contains(w.estimateLineId) else { return }
         if !WorksListView.isFinished(w) { seenOpen.insert(w.estimateLineId) }
         onDone(w, quantity)
     }
 
     private func edit(_ w: FieldWork) {
-        guard !disabled else { return }
+        guard !disabled, !measured(w), !writing.contains(w.estimateLineId) else { return }
         editingWork = w
         text = w.doneQty > 0 ? Format.editable(w.doneQty) : ""
         editingOpen = true
@@ -643,6 +684,10 @@ private struct WorkDayRow: View {
     let work: FieldWork
     let done: Bool
     let disabled: Bool
+    /// Kiekis dabar rašomas — mygtukai laikinai neveikia (be pritemdymo).
+    let busy: Bool
+    /// Kodėl eilutė nekeičiama (pvz. „sulyginta").
+    let note: String?
     let highlighted: Bool
     let onCheck: () -> Void
     let onEdit: () -> Void
@@ -688,6 +733,9 @@ private struct WorkDayRow: View {
                     subtitle
                         .font(.caption2)
                         .foregroundStyle(Theme.muted)
+                    if let note {
+                        Text(note).font(.caption2).foregroundStyle(Theme.submitted)
+                    }
                     if work.contractQty > 0 {
                         ProgressView(value: fraction)
                             .tint(over ? Theme.error : Theme.done)
@@ -749,7 +797,7 @@ private struct WorkDayRow: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .background(highlighted ? Theme.highlight : Color.clear)
-        .disabled(disabled)
+        .disabled(disabled || busy)
         .opacity(disabled ? 0.6 : 1)
     }
 }
