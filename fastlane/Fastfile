@@ -1,8 +1,8 @@
 # Ką paleidžia .github/workflows/testflight.yml: `fastlane beta` iš repo šaknies. Surenka programėlę, pasirašo komandos
 # platinimo sertifikatu ir išsiunčia į TestFlight.
 # Iš GitHub aplinkos „testflight“: APPLE_TEAM_ID; ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8 (App Store Connect API raktas,
-# užtenka rolės App Manager); DIST_P12_PATH, DIST_P12_PASSWORD, DIST_CERT_ID (sertifikatas „Apple Distribution“ su
-# privačiu raktu ir jo id). Nebūtini: WHAT_TO_TEST, APP_VERSION (versija vietoj project.yml MARKETING_VERSION).
+# užtenka rolės App Manager); DIST_P12_PATH, DIST_P12_PASSWORD, DIST_CERT_ID (platinimo sertifikatas su privačiu raktu ir
+# jo id; DIST_IDENTITY — „iPhone Distribution“ (numatyta) arba „Apple Distribution“). Nebūtini: WHAT_TO_TEST, APP_VERSION (versija vietoj project.yml MARKETING_VERSION).
 min_fastlane_version("2.228.0")
 opt_out_usage
 skip_docs
@@ -31,7 +31,7 @@ platform :ios do
     sh("xcodegen", "generate", "--spec", "../project.yml") # sh dirba kataloge fastlane, kiti veiksmai — repo šaknyje
     update_code_signing_settings(
       path: PROJECT, targets: ["Keliai"], team_id: team, bundle_identifier: APP,
-      use_automatic_signing: false, code_sign_identity: "Apple Distribution", profile_name: profile,
+      use_automatic_signing: false, code_sign_identity: ENV.fetch("DIST_IDENTITY", "iPhone Distribution"), profile_name: profile,
     )
     # Kiekvienam įkėlimui — savas surinkimo numeris: UTC laikas.
     build = Time.now.utc.strftime("%Y%m%d%H%M")
@@ -55,7 +55,7 @@ platform :ios do
       test -f "$app/embedded.mobileprovision"
       test -f "$app/Assets.car"
       info=$(codesign -dvv "$app" 2>&1)
-      [[ $info == *"Authority=Apple Distribution"* ]] || { echo "pasirašyta ne Apple Distribution sertifikatu"; exit 1; }
+      [[ $info == *"Authority=Apple Distribution"* || $info == *"Authority=iPhone Distribution"* ]] || { echo "pasirašyta ne platinimo sertifikatu"; exit 1; }
       [[ $info == *"TeamIdentifier=$APPLE_TEAM_ID"* ]] || { echo "pasirašyta ne tos komandos"; exit 1; }
       [[ $info == *"Identifier=#{APP}"* ]] || { echo "ne tas bundle id"; exit 1; }
     CHECK
