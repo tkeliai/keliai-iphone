@@ -88,6 +88,7 @@ final class AppModel {
     func start() async {
         phase = .starting
         Prefs.cleanHidden()
+        ManoModel.clearFiles() // likę savitarnos PDF (jei programėlė buvo uždaryta su atidarytu dokumentu)
         token = Keychain.token(for: server)
         do {
             let mode: Mode = try await api.get("/api/auth/mode")
