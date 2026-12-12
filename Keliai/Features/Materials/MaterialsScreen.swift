@@ -3,14 +3,23 @@ import SwiftUI
 
 private enum MaterialForm: Identifiable {
     case usage(MaterialUsage?)
-    case delivery
-    case order
+    /// Pristatymas: redaguojamas arba naujas (ir „Gauta pagal užsakymą").
+    case delivery(MaterialDelivery?, MaterialOrder?)
+    case order(MaterialOrder?)
+    case place(MaterialOrder)
+    case quote(MaterialOrder)
+    case writeOff(String)
+    case plan(String?)
 
     var id: String {
         switch self {
         case let .usage(u): "usage-\(u?.id ?? "new")"
-        case .delivery: "delivery"
-        case .order: "order"
+        case let .delivery(d, o): "delivery-\(d?.id ?? "new")-\(o?.id ?? "")"
+        case let .order(o): "order-\(o?.id ?? "new")"
+        case let .place(o): "place-\(o.id)"
+        case let .quote(o): "quote-\(o.id)"
+        case let .writeOff(id): "writeoff-\(id)"
+        case let .plan(id): "plan-\(id ?? "new")"
         }
     }
 }
@@ -73,20 +82,34 @@ struct MaterialsScreen: View {
         .onChange(of: section) { _, value in Prefs.set("materials.section", value) }
         .sheet(item: $form) { item in
             if let data = current {
-                switch item {
-                case let .usage(usage):
-                    MaterialUsageSheet(data: data, catalog: catalog?.materials ?? [], usage: usage,
-                                       date: app.date.description) { text in done(text) }
-                case .delivery:
-                    MaterialLinesSheet(kind: .delivery, data: data, catalog: catalog, date: app.date.description) { text in
-                        done(text)
-                    }
-                case .order:
-                    MaterialLinesSheet(kind: .order, data: data, catalog: catalog, date: app.date.description) { text in
-                        done(text)
-                    }
-                }
+                sheet(item, data)
             }
+        }
+    }
+
+    @ViewBuilder
+    private func sheet(_ item: MaterialForm, _ data: SiteMaterials) -> some View {
+        let day = app.date.description
+        switch item {
+        case let .usage(usage):
+            MaterialUsageSheet(data: data, catalog: catalog?.materials ?? [], usage: usage, date: day) { text in
+                done(text)
+            }
+        case let .delivery(delivery, order):
+            MaterialDeliverySheet(data: data, catalog: catalog, delivery: delivery, initialOrder: order, date: day,
+                                  onMaterial: { m in added(m) }, onDone: { text in done(text) })
+        case let .order(order):
+            MaterialOrderSheet(data: data, catalog: catalog, order: order, date: day,
+                               onMaterial: { m in added(m) }, onDone: { text in done(text) })
+        case let .place(order):
+            MaterialPlaceSheet(order: order, catalog: catalog, date: day) { text in done(text) }
+        case let .quote(order):
+            MaterialQuoteSheet(order: order, catalog: catalog, date: day) { text in done(text) }
+        case let .writeOff(id):
+            MaterialWriteOffSheet(id: id) { text in done(text) }
+        case let .plan(materialId):
+            MaterialPlanSheet(data: data, catalog: catalog, materialId: materialId,
+                              onMaterial: { m in added(m) }, onDone: { text in done(text) })
         }
     }
 
@@ -95,11 +118,16 @@ struct MaterialsScreen: View {
         app.changed()
     }
 
+    /// Formoje sukurta nauja medžiaga — iškart į katalogą.
+    private func added(_ material: MaterialItem) {
+        catalog = (catalog ?? MaterialsCatalog(materials: [], suppliers: [])).adding(material)
+    }
+
     private func buttons(_ data: SiteMaterials) -> some View {
         HStack(spacing: 8) {
             Button("Įrašyti sunaudojimą") { form = .usage(nil) }.disabled(data.locked)
-            Button("Įrašyti gavimą") { form = .delivery }.disabled(data.locked)
-            Button("Naujas poreikis") { form = .order }
+            Button("Įrašyti gavimą") { form = .delivery(nil, nil) }.disabled(data.locked)
+            Button("Naujas poreikis") { form = .order(nil) }
         }
         .buttonStyle(PillButtonStyle())
         .font(.caption)
@@ -126,22 +154,46 @@ struct MaterialsScreen: View {
             ModuleEmpty(title: "Medžiagų judėjimo dar nėra", text: "Įrašykite pristatymą („Gauta\") arba sunaudojimą.")
         }
         ForEach(rows) { r in
-            VStack(alignment: .leading, spacing: 4) {
-                Text(r.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
-                if let planned = r.planned {
-                    pair("Pagal sąmatą", planned, r.unit)
-                }
-                if let b = r.balance {
-                    pair("Gauta", b.received + (b.transferredIn ?? 0), r.unit)
-                    pair("Sunaudota", b.used, r.unit)
-                    let back = (b.returned ?? 0) + (b.transferred ?? 0)
-                    if back > 0 { pair("Grąžinta / perkelta", back, r.unit) }
-                    if (b.scrapped ?? 0) > 0 { pair("Brokas", b.scrapped ?? 0, r.unit) }
-                    pair("Likutis", b.balance, r.unit, strong: true)
-                }
-            }
-            .moduleCard()
+            balanceCard(r)
         }
+        if isManager {
+            Button {
+                form = .plan(nil)
+            } label: {
+                Label("Kiekis pagal sąmatą", systemImage: "plus")
+            }
+            .buttonStyle(PillButtonStyle())
+            .disabled(busy)
+        }
+    }
+
+    private func balanceCard(_ r: PlannedBalance) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(r.name).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+            if let planned = r.planned {
+                // Paspaudus — iš kurių sąmatos darbų susideda kiekis.
+                Button {
+                    form = .plan(r.materialId)
+                } label: {
+                    HStack {
+                        Text("Pagal sąmatą").foregroundStyle(Theme.primary)
+                        Spacer(minLength: 8)
+                        Text("\(Format.qty(planned)) \(r.unit)").foregroundStyle(Theme.primary).monospacedDigit()
+                    }
+                    .font(.footnote)
+                }
+                .buttonStyle(.plain)
+            }
+            if let b = r.balance {
+                pair("Gauta", b.received + (b.transferredIn ?? 0), r.unit)
+                pair("Sunaudota", b.used, r.unit)
+                let back = (b.returned ?? 0) + (b.transferred ?? 0)
+                if back > 0 { pair("Grąžinta / perkelta", back, r.unit) }
+                if (b.scrapped ?? 0) > 0 { pair("Brokas", b.scrapped ?? 0, r.unit) }
+                pair("Likutis", b.balance, r.unit, strong: true)
+            }
+        }
+        .moduleCard()
     }
 
     private func pair(_ title: String, _ value: Double, _ unit: String, strong: Bool = false) -> some View {
@@ -177,17 +229,32 @@ struct MaterialsScreen: View {
 
     private func orderWho(_ o: MaterialOrder) -> String {
         var text = "Poreikį pateikė \(o.requestedBy ?? "—"), \(IsoStamp.day(o.createdAt))"
-        if let by = o.orderedBy, !by.isEmpty { text += " · užsakė \(by)" }
+        if let by = o.orderedBy, !by.isEmpty {
+            text += " · užsakė \(by)"
+            if let at = o.orderedAt { text += ", \(IsoStamp.day(at))" }
+        }
         return text
+    }
+
+    private func isOwn(_ o: MaterialOrder) -> Bool {
+        guard let me = app.me?.id, let author = o.requestedById else { return false }
+        return author == me
+    }
+
+    /// Poreikį keičia jį pateikęs arba vadovas; užsakytą — tik vadovas (kaip vebe).
+    private func canEdit(_ o: MaterialOrder) -> Bool {
+        if o.status == "REQUESTED" { return isManager || isOwn(o) }
+        return o.status == "ORDERED" && isManager
     }
 
     /// Poreikį atšaukia jį pateikęs arba vadovas; užsakytą — tik vadovas (kaip vebe).
     private func canCancel(_ o: MaterialOrder) -> Bool {
         if o.status == "CANCELLED" || o.status == "DELIVERED" { return false }
         if isManager { return true }
-        guard let me = app.me?.id, let author = o.requestedById else { return false }
-        return o.status == "REQUESTED" && author == me
+        return o.status == "REQUESTED" && isOwn(o)
     }
+
+    private func isOpen(_ o: MaterialOrder) -> Bool { o.status == "REQUESTED" || o.status == "ORDERED" }
 
     @ViewBuilder
     private func orders(_ data: SiteMaterials) -> some View {
@@ -196,48 +263,155 @@ struct MaterialsScreen: View {
                         text: "„Poreikis\" — darbų vadovas surašo, ko reikia; projektų vadovas užsako.")
         }
         ForEach(data.orders) { o in
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text("Nr. \(o.no)").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
-                    ModuleBadge(text: MaterialRules.orderStatusLabel(o.status), color: statusColor(o.status))
-                    Spacer(minLength: 0)
-                    if let total = o.total {
-                        Text("\(MaterialRules.eur(total)) €").font(.footnote).foregroundStyle(Theme.muted)
+            orderCard(o, data)
+        }
+    }
+
+    private func orderLine(_ l: MaterialOrder.Line) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            HStack(alignment: .top) {
+                Text(l.materialName + (l.spec.map { " (\($0))" } ?? "")).foregroundStyle(Theme.text)
+                Spacer(minLength: 8)
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text("\(Format.qty(l.quantity)) \(l.unit)").foregroundStyle(Theme.text)
+                    if let got = l.deliveredQty, got > 0 {
+                        Text("gauta \(Format.qty(got))").foregroundStyle(Theme.done)
                     }
-                }
-                Text(orderMeta(o)).font(.caption).foregroundStyle(Theme.muted)
-                ForEach(o.lines) { l in
-                    HStack(alignment: .top) {
-                        Text(l.materialName + (l.spec.map { " (\($0))" } ?? "")).foregroundStyle(Theme.text)
-                        Spacer(minLength: 8)
-                        VStack(alignment: .trailing, spacing: 0) {
-                            Text("\(Format.qty(l.quantity)) \(l.unit)").foregroundStyle(Theme.text)
-                            if let got = l.deliveredQty, got > 0 {
-                                Text("gauta \(Format.qty(got))").foregroundStyle(Theme.done)
-                            }
-                        }
+                    if let p = l.unitPrice {
+                        Text("\(MaterialRules.eur(p)) €").foregroundStyle(Theme.muted)
                     }
-                    .font(.footnote)
-                }
-                if let note = o.note, !note.isEmpty {
-                    Text(note).font(.caption).foregroundStyle(Theme.text)
-                }
-                Text(orderWho(o)).font(.caption2).foregroundStyle(Theme.muted)
-                if canCancel(o) {
-                    Button("Atšaukti") {
-                        Task {
-                            await act("Užsakymas atšauktas.") {
-                                try await app.api.run("POST", "/api/materials/orders/\(o.id)/cancel",
-                                                      body: VersionInput(version: o.version))
-                            }
-                        }
-                    }
-                    .buttonStyle(PillButtonStyle())
-                    .disabled(busy)
                 }
             }
-            .moduleCard()
+            if let w = l.work, !w.isEmpty {
+                Text(w).font(.caption2).foregroundStyle(Theme.muted)
+            }
         }
+        .font(.footnote)
+    }
+
+    private func quoteTerms(_ q: MaterialOrder.Quote) -> String {
+        var parts: [String] = []
+        if let t = q.deliveryTerms, !t.isEmpty { parts.append(t) }
+        if let t = q.paymentTerms, !t.isEmpty { parts.append(t) }
+        return parts.joined(separator: "; ")
+    }
+
+    private func quoteTitle(_ q: MaterialOrder.Quote) -> String {
+        var text = q.supplierName
+        if q.chosen ?? false { text += " ✓" }
+        if let at = q.receivedAt { text += " · \(String(at.prefix(10)))" }
+        return text
+    }
+
+    private func quoteSum(_ q: MaterialOrder.Quote) -> String {
+        let sum = q.total.map { "\(MaterialRules.eur($0)) €" } ?? "—"
+        return (q.complete ?? true) ? sum : sum + " *"
+    }
+
+    private func canChoose(_ q: MaterialOrder.Quote, _ o: MaterialOrder) -> Bool {
+        isManager && !(q.chosen ?? false) && o.status != "CANCELLED" && o.status != "DELIVERED"
+    }
+
+    private func quoteRow(_ q: MaterialOrder.Quote, _ o: MaterialOrder) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .top) {
+                Text(quoteTitle(q)).foregroundStyle(Theme.text)
+                Spacer(minLength: 8)
+                Text(quoteSum(q)).foregroundStyle(Theme.text).monospacedDigit()
+            }
+            if !quoteTerms(q).isEmpty {
+                Text(quoteTerms(q)).font(.caption2).foregroundStyle(Theme.muted)
+            }
+            if !(q.complete ?? true) {
+                Text("Ne visos eilutės įkainotos").font(.caption2).foregroundStyle(Theme.muted)
+            }
+            if canChoose(q, o) {
+                Button("Pasirinkti") {
+                    Task {
+                        await act("Pasiūlymas pasirinktas — tiekėjas ir kainos perkelti į užsakymą.") {
+                            try await app.api.run("POST", "/api/materials/orders/\(o.id)/quotes/\(q.id)/choose",
+                                                  body: VersionInput(version: o.version))
+                        }
+                    }
+                }
+                .buttonStyle(PillButtonStyle())
+                .disabled(busy)
+            }
+        }
+        .font(.footnote)
+    }
+
+    @ViewBuilder
+    private func quotes(_ o: MaterialOrder) -> some View {
+        let list = o.quotes ?? []
+        if !list.isEmpty {
+            Divider()
+            Text("Pasiūlymas").font(.caption.weight(.semibold)).foregroundStyle(Theme.muted)
+            ForEach(list) { q in
+                quoteRow(q, o)
+            }
+        }
+    }
+
+    private func orderActions(_ o: MaterialOrder, _ data: SiteMaterials) -> some View {
+        LapasFlow(spacing: 6) {
+            if canEdit(o) {
+                Button("Redaguoti") { form = .order(o) }
+            }
+            if isManager && isOpen(o) {
+                Button(o.status == "REQUESTED" ? "Užsakyti" : "Keisti užsakymą") { form = .place(o) }
+                Button("Pasiūlymas") { form = .quote(o) }
+            }
+            if isOpen(o) {
+                Button("Gauta pagal užsakymą") { form = .delivery(nil, o) }.disabled(data.locked)
+            }
+            if isManager && o.status == "ORDERED" {
+                Button("Užbaigti") {
+                    Task {
+                        await act("Užsakymas užbaigtas.") {
+                            try await app.api.run("POST", "/api/materials/orders/\(o.id)/close",
+                                                  body: VersionInput(version: o.version))
+                        }
+                    }
+                }
+            }
+            if canCancel(o) {
+                Button("Atšaukti") {
+                    Task {
+                        await act("Užsakymas atšauktas.") {
+                            try await app.api.run("POST", "/api/materials/orders/\(o.id)/cancel",
+                                                  body: VersionInput(version: o.version))
+                        }
+                    }
+                }
+            }
+        }
+        .buttonStyle(PillButtonStyle())
+        .disabled(busy)
+    }
+
+    private func orderCard(_ o: MaterialOrder, _ data: SiteMaterials) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Nr. \(o.no)").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                ModuleBadge(text: MaterialRules.orderStatusLabel(o.status), color: statusColor(o.status))
+                Spacer(minLength: 0)
+                if let total = o.total {
+                    Text("\(MaterialRules.eur(total)) €").font(.footnote).foregroundStyle(Theme.muted)
+                }
+            }
+            Text(orderMeta(o)).font(.caption).foregroundStyle(Theme.muted)
+            ForEach(o.lines) { l in
+                orderLine(l)
+            }
+            if let note = o.note, !note.isEmpty {
+                Text(note).font(.caption).foregroundStyle(Theme.text)
+            }
+            Text(orderWho(o)).font(.caption2).foregroundStyle(Theme.muted)
+            quotes(o)
+            orderActions(o, data)
+        }
+        .moduleCard()
     }
 
     // MARK: - Gauta
@@ -258,41 +432,67 @@ struct MaterialsScreen: View {
             ModuleEmpty(title: "Pristatymų nėra", text: "„Gauta\" — važtaraštis: data, iš kur, kas ir kiek.")
         }
         ForEach(data.deliveries) { d in
-            VStack(alignment: .leading, spacing: 4) {
-                HStack {
-                    Text(String(d.date.prefix(10))).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
-                    if d.ivaz ?? false { ModuleBadge(text: "i.VAZ", color: Theme.primary) }
-                    Spacer(minLength: 0)
-                    if let total = d.total {
-                        Text("\(MaterialRules.eur(total)) €").font(.footnote).foregroundStyle(Theme.muted)
-                    }
-                }
-                Text(deliveryMeta(d)).font(.caption).foregroundStyle(Theme.muted)
-                ForEach(d.lines) { l in
-                    HStack {
-                        Text(l.materialName).foregroundStyle(Theme.text)
-                        Spacer(minLength: 8)
-                        Text("\(Format.qty(l.quantity)) \(l.unit)").foregroundStyle(Theme.text)
-                    }
-                    .font(.footnote)
-                }
-                if let note = d.note, !note.isEmpty {
-                    Text(note).font(.caption).foregroundStyle(Theme.text)
-                }
-                if isManager && !(d.locked ?? false) && !(d.ivaz ?? false) && !data.locked {
-                    Button("Pašalinti") {
-                        Task {
-                            await act("Įrašas pašalintas.") {
-                                try await app.api.run("DELETE", "/api/materials/deliveries/\(d.id)")
-                            }
-                        }
-                    }
-                    .buttonStyle(PillButtonStyle())
-                    .disabled(busy)
+            deliveryCard(d, data)
+        }
+    }
+
+    private func deliveryLine(_ l: MaterialDelivery.Line) -> some View {
+        HStack(alignment: .top) {
+            Text(l.materialName).foregroundStyle(Theme.text)
+            Spacer(minLength: 8)
+            VStack(alignment: .trailing, spacing: 0) {
+                Text("\(Format.qty(l.quantity)) \(l.unit)").foregroundStyle(Theme.text)
+                if let p = l.unitPrice {
+                    Text("\(MaterialRules.eur(p)) €").foregroundStyle(Theme.muted)
                 }
             }
-            .moduleCard()
         }
+        .font(.footnote)
+    }
+
+    private func deliveryCard(_ d: MaterialDelivery, _ data: SiteMaterials) -> some View {
+        let locked = d.locked ?? false
+        return VStack(alignment: .leading, spacing: 4) {
+            // Paspaudus — pristatymo forma (užrakinto mėnesio — neatidaroma).
+            Button {
+                form = .delivery(d, nil)
+            } label: {
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack {
+                        Text(String(d.date.prefix(10))).font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                        if d.ivaz ?? false { ModuleBadge(text: "i.VAZ", color: Theme.primary) }
+                        if locked { Image(systemName: "lock.fill").font(.caption).foregroundStyle(Theme.muted) }
+                        Spacer(minLength: 0)
+                        if let total = d.total {
+                            Text("\(MaterialRules.eur(total)) €").font(.footnote).foregroundStyle(Theme.muted)
+                        }
+                    }
+                    Text(deliveryMeta(d)).font(.caption).foregroundStyle(Theme.muted)
+                    ForEach(d.lines) { l in
+                        deliveryLine(l)
+                    }
+                    if let note = d.note, !note.isEmpty {
+                        Text(note).font(.caption).foregroundStyle(Theme.text)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(locked || busy)
+            if isManager && !locked && !(d.ivaz ?? false) {
+                Button("Pašalinti") {
+                    Task {
+                        await act("Pristatymas pašalintas.") {
+                            try await app.api.run("DELETE", "/api/materials/deliveries/\(d.id)")
+                        }
+                    }
+                }
+                .buttonStyle(PillButtonStyle())
+                .disabled(busy)
+            }
+        }
+        .moduleCard()
     }
 
     // MARK: - Sunaudota
@@ -339,26 +539,70 @@ struct MaterialsScreen: View {
 
     // MARK: - Nurašymai
 
+    private func writeOffWho(_ w: MaterialWriteOff) -> String {
+        var parts: [String] = []
+        if let total = w.total { parts.append("\(MaterialRules.eur(total)) €") }
+        if let s = w.dvConfirmed { parts.append("DV \(s.name)") }
+        if let s = w.pvConfirmed { parts.append("PV \(s.name)") }
+        if let s = w.booked { parts.append("Apskaita \(String(s.at.prefix(10)))") }
+        return parts.joined(separator: " · ")
+    }
+
     @ViewBuilder
     private func writeOffs(_ data: SiteMaterials) -> some View {
+        let pending = MaterialRules.pendingWriteOff(data.usages)
+        Button("Sudaryti nurašymą už \(data.month)") {
+            Task { await createWriteOff(data) }
+        }
+        .buttonStyle(PillButtonStyle(filled: true))
+        .disabled(busy || pending == 0)
+        Text(pending > 0 ? "\(pending) įr. dar neįtraukta į nurašymą" : "Visi šio mėnesio įrašai jau nurašymuose")
+            .font(.caption)
+            .foregroundStyle(Theme.muted)
         if data.writeOffs.isEmpty {
             ModuleEmpty(title: "Nurašymų nėra",
                         text: "Nurašymas sudaromas iš mėnesio sunaudojimo: DV pateikia, PV patvirtina su pagrindu, "
                             + "apskaita nurašo.")
         }
         ForEach(data.writeOffs) { w in
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Nr. \(w.no) · \(w.month)").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
-                    if let total = w.total {
-                        Text("\(MaterialRules.eur(total)) €").font(.caption).foregroundStyle(Theme.muted)
+            Button {
+                form = .writeOff(w.id)
+            } label: {
+                HStack {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Nr. \(w.no) · \(w.month)").font(.subheadline.weight(.semibold)).foregroundStyle(Theme.text)
+                        if !writeOffWho(w).isEmpty {
+                            Text(writeOffWho(w)).font(.caption).foregroundStyle(Theme.muted)
+                        }
                     }
+                    Spacer(minLength: 0)
+                    ModuleBadge(text: MaterialRules.writeOffStatusLabel(w.status), color: statusColor(w.status))
                 }
-                Spacer(minLength: 0)
-                ModuleBadge(text: MaterialRules.writeOffStatusLabel(w.status), color: statusColor(w.status))
+                .moduleCard()
             }
-            .moduleCard()
+            .buttonStyle(.plain)
+            .disabled(busy)
         }
+    }
+
+    /// Juodraštis iš mėnesio sunaudojimo; sukūrus — iškart atidaroma kortelė.
+    private func createWriteOff(_ data: SiteMaterials) async {
+        guard !busy else { return }
+        busy = true
+        error = nil
+        notice = nil
+        do {
+            let card: MaterialWriteOffCard = try await app.api.send(
+                "POST", "/api/materials/writeoffs", body: MaterialWriteOffCreateInput(siteId: data.siteId, month: data.month))
+            notice = "Nurašymo juodraštis sudarytas."
+            await load()
+            form = .writeOff(card.writeOff.id)
+        } catch {
+            app.handle(error)
+            self.error = moduleMessage(error)
+            await load()
+        }
+        busy = false
     }
 
     // MARK: - Duomenys
@@ -556,165 +800,6 @@ private struct MaterialUsageSheet: View {
         do {
             try await app.api.run("PUT", "/api/materials/usage", body: input)
             onDone(remove ? "Įrašas pašalintas." : "Išsaugota.")
-            dismiss()
-        } catch {
-            app.handle(error)
-            self.error = moduleMessage(error)
-        }
-        saving = false
-    }
-}
-
-// MARK: - Gavimas ir poreikis
-
-private struct MaterialLine: Identifiable {
-    let id = UUID()
-    var materialId = ""
-    var quantity = ""
-}
-
-/// Bendra forma su medžiagų eilutėmis: pristatymas („Gauta") arba medžiagų poreikis.
-private struct MaterialLinesSheet: View {
-    enum Kind { case delivery, order }
-
-    @Environment(AppModel.self) private var app
-    @Environment(\.dismiss) private var dismiss
-
-    let kind: Kind
-    let data: SiteMaterials
-    let catalog: MaterialsCatalog?
-    let date: String
-    let onDone: (String) -> Void
-
-    @State private var day = ""
-    @State private var source = "SUPPLIER"
-    @State private var supplierId = ""
-    @State private var docNo = ""
-    @State private var neededBy = ""
-    @State private var deliverTo = "SITE"
-    @State private var note = ""
-    @State private var lines = [MaterialLine()]
-    @State private var saving = false
-    @State private var error: String?
-
-    private var materials: [MaterialItem] { (catalog?.materials ?? []).filter { $0.active ?? true } }
-    private var suppliers: [MaterialSupplier] { (catalog?.suppliers ?? []).filter { $0.active ?? true } }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                if let error {
-                    Section { ErrorBanner(message: error) }
-                }
-                if kind == .delivery {
-                    Section {
-                        ModuleDateField(title: "Data", value: $day)
-                        Picker("Iš kur", selection: $source) {
-                            Text(MaterialRules.sourceLabel("SUPPLIER")).tag("SUPPLIER")
-                            Text(MaterialRules.sourceLabel("WAREHOUSE")).tag("WAREHOUSE")
-                        }
-                        if source == "SUPPLIER" {
-                            Picker("Tiekėjas", selection: $supplierId) {
-                                Text("— nenurodyta —").tag("")
-                                ForEach(suppliers) { s in
-                                    Text(s.name).tag(s.id)
-                                }
-                            }
-                        }
-                        TextField("Važtaraščio Nr.", text: $docNo)
-                    }
-                } else {
-                    Section {
-                        Toggle("Kada reikia objekte", isOn: Binding(
-                            get: { !neededBy.isEmpty }, set: { neededBy = $0 ? date : "" }))
-                        if !neededBy.isEmpty {
-                            ModuleDateField(title: "Kada reikia objekte", value: $neededBy)
-                        }
-                        Picker("Pristatyti", selection: $deliverTo) {
-                            Text(MaterialRules.deliverToLabel("SITE")).tag("SITE")
-                            Text(MaterialRules.deliverToLabel("WAREHOUSE")).tag("WAREHOUSE")
-                        }
-                    }
-                }
-                Section {
-                    ForEach($lines) { $line in
-                        HStack(spacing: 8) {
-                            Picker("Medžiaga", selection: $line.materialId) {
-                                Text("— medžiaga —").tag("")
-                                ForEach(materials) { m in
-                                    Text("\(m.name), \(m.unit)").tag(m.id)
-                                }
-                            }
-                            .labelsHidden()
-                            Spacer(minLength: 0)
-                            TextField("0", text: $line.quantity)
-                                .keyboardType(.decimalPad)
-                                .multilineTextAlignment(.trailing)
-                                .frame(width: 80)
-                        }
-                    }
-                    .onDelete { lines.remove(atOffsets: $0) }
-                    Button {
-                        lines.append(MaterialLine())
-                    } label: {
-                        Label("Eilutė", systemImage: "plus")
-                    }
-                }
-                Section {
-                    TextField(kind == .delivery ? "Pastaba" : "Pastabos", text: $note, axis: .vertical).lineLimit(1...3)
-                }
-            }
-            .disabled(saving)
-            .navigationTitle(kind == .delivery ? "Gauta" : "Medžiagų poreikis")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Atšaukti") { dismiss() }.disabled(saving) }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(saving ? "Saugoma…" : "Išsaugoti") { Task { await save() } }.disabled(saving)
-                }
-            }
-            .onAppear {
-                if day.isEmpty { day = date }
-            }
-        }
-        .interactiveDismissDisabled(saving)
-    }
-
-    private func save() async {
-        let filled = lines.filter { !$0.materialId.isEmpty || !$0.quantity.trimmingCharacters(in: .whitespaces).isEmpty }
-        if filled.isEmpty {
-            error = "Įrašykite bent vieną eilutę."
-            return
-        }
-        var parsed: [(id: String, quantity: Double)] = []
-        for line in filled {
-            guard !line.materialId.isEmpty, let q = Rules.parseNumber(line.quantity), q > 0 else {
-                error = "Kiekvienai eilutei — medžiaga ir kiekis didesnis už nulį."
-                return
-            }
-            parsed.append((id: line.materialId, quantity: Rules.round4(q)))
-        }
-        saving = true
-        error = nil
-        let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
-        let doc = docNo.trimmingCharacters(in: .whitespaces)
-        do {
-            switch kind {
-            case .delivery:
-                let input = MaterialDeliveryInput(
-                    siteId: data.siteId, date: day, source: source,
-                    supplierId: source == "SUPPLIER" && !supplierId.isEmpty ? supplierId : nil,
-                    docNo: doc.isEmpty ? nil : doc, note: text.isEmpty ? nil : text,
-                    lines: parsed.map { .init(materialId: $0.id, quantity: $0.quantity) })
-                try await app.api.run("POST", "/api/materials/deliveries", body: input)
-                onDone("Pristatymas išsaugotas.")
-            case .order:
-                let input = MaterialOrderInput(
-                    siteId: data.siteId, lines: parsed.map { .init(materialId: $0.id, quantity: $0.quantity) },
-                    neededBy: neededBy.isEmpty ? nil : neededBy, deliverTo: deliverTo, note: text.isEmpty ? nil : text)
-                try await app.api.run("POST", "/api/materials/orders", body: input)
-                onDone("Poreikis pateiktas.")
-            }
             dismiss()
         } catch {
             app.handle(error)

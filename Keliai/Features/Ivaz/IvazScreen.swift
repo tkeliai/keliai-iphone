@@ -1,10 +1,22 @@
 import KeliaiKit
 import SwiftUI
 
+private enum IvazForm: Identifiable {
+    /// Vietinis važtaraštis: naujas (`nil`) arba esamas.
+    case local(String?)
+    case map(IvazGroup, IvazGroup.Product, SiteBrief?)
+
+    var id: String {
+        switch self {
+        case let .local(id): "local-\(id ?? "new")"
+        case let .map(g, p, _): "map-\(g.key)-\(p.productKey)-\(p.unit)"
+        }
+    }
+}
+
 /// „Važtaraščiai" (veb `/m/vaztarasciai`): i.VAZ ir vietiniai važtaraščiai — priskyrimas objektui.
 struct IvazScreen: View {
     @Environment(AppModel.self) private var app
-    @Environment(\.openURL) private var openURL
 
     @State private var status: IvazStatus?
     @State private var groups: [IvazGroup] = []
@@ -23,6 +35,10 @@ struct IvazScreen: View {
     @State private var shown = 30
     @State private var uid = ""
     @State private var statusOpen = false
+    @State private var form: IvazForm?
+    /// Mano vietiniai, priskirti per 14 d. (greitas kelias pridėti nuotrauką, pataisyti kiekį).
+    @State private var recent: [IvazRecentLocal] = []
+    @State private var recentOpen = false
 
     private var loadKey: String {
         let period = tab == "NEW" ? "" : from + to
@@ -70,11 +86,12 @@ struct IvazScreen: View {
                     .moduleField()
                 if let status { statusBox(status) }
                 Button {
-                    openURL(app.server.url.appendingPathComponent("m/vaztarasciai"))
+                    form = .local(nil)
                 } label: {
-                    Label("Vietinis važtaraštis", systemImage: "arrow.up.right")
+                    Label("Vietinis važtaraštis", systemImage: "plus")
                 }
                 .buttonStyle(PillButtonStyle())
+                .disabled(busy)
                 if let notice { NoticeText(text: notice) }
                 if let error { ErrorBanner(message: error) { Task { await load() } } }
                 if more {
@@ -82,9 +99,18 @@ struct IvazScreen: View {
                         ? "Rodomi naujausi 3000 važtaraščių — senesni atsiras sutvarkius šiuos."
                         : "Rodoma ne daugiau kaip 3000 važtaraščių — siaurinkite laikotarpį.")
                 }
+                if tab == "NEW" && !recent.isEmpty { recentBox }
                 list
             }
             .padding(12)
+        }
+        .sheet(item: $form) { item in
+            switch item {
+            case let .local(id):
+                IvazLocalSheet(initialId: id, openSites: sites) { text in changed(text) }
+            case let .map(group, product, site):
+                IvazMapSheet(group: group, product: product, site: site) { text in changed(text) }
+            }
         }
         .background(Theme.background)
         .navigationTitle("Važtaraščiai")
@@ -122,7 +148,9 @@ struct IvazScreen: View {
                 IvazGroupCard(group: g, tab: tab, sites: IvazRules.withSuggested(sites, g), busy: busy,
                               onAssign: { ids, site, remember in Task { await assign(ids, site, remember) } },
                               onIgnore: { ids, remember in Task { await ignore(ids, remember) } },
-                              onReset: { ids in Task { await reset(ids) } })
+                              onReset: { ids in Task { await reset(ids) } },
+                              onEdit: { id in form = .local(id) },
+                              onMap: { product, site in form = .map(g, product, site) })
                     // Kaip vebe: kortelės būsena (varnelės, objektas) — atskira kiekvienam skirtukui.
                     .id("\(tab)|\(g.key)")
             }
@@ -148,6 +176,46 @@ struct IvazScreen: View {
         case "ASSIGNED": return "Šiuo laikotarpiu priskirtų važtaraščių nėra."
         default: return "Šiuo laikotarpiu „Ne objektui“ pažymėtų nėra."
         }
+    }
+
+    /// Forma kažką įrašė: pranešimas ir sąrašo perkrovimas.
+    private func changed(_ text: String) {
+        if !text.isEmpty {
+            notice = text
+            error = nil
+        }
+        app.changed()
+    }
+
+    private var recentBox: some View {
+        DisclosureGroup("Jūsų vietiniai, priskirti per 14 d. (\(recent.count))", isExpanded: $recentOpen) {
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(recent) { r in
+                    Button {
+                        form = .local(r.id)
+                    } label: {
+                        HStack(alignment: .top, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(r.title).font(.caption).foregroundStyle(Theme.text)
+                                Text(r.detail).font(.caption2).foregroundStyle(Theme.muted)
+                            }
+                            Spacer(minLength: 8)
+                            if r.photos > 0 {
+                                Label("\(r.photos)", systemImage: "camera").font(.caption2).foregroundStyle(Theme.muted)
+                            } else {
+                                Text("be nuotr.").font(.caption2).foregroundStyle(Theme.warning)
+                            }
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.top, 6)
+        }
+        .font(.footnote.weight(.semibold))
+        .tint(Theme.text)
+        .moduleCard()
     }
 
     // MARK: - i.VAZ būsena
@@ -330,12 +398,49 @@ struct IvazScreen: View {
             }
         }
         if key == loadKey { loading = false }
+        if tab == "NEW" { await loadRecent() }
+    }
+
+    private func loadRecent() async {
+        let today = LocalDate.today()
+        let query = ["status": "ASSIGNED", "from": today.adding(days: -14).description, "to": today.description,
+                     "source": "LOCAL"]
+        guard let g = try? await app.api.get("/api/ivaz/groups", query: query, as: IvazGroups.self) else { return }
+        recent = IvazRecentLocal.list(g.groups)
     }
 
     private func loadSites() async {
         if let list = try? await app.api.get("/api/sites", query: ["open": "1"], as: IvazSiteList.self) {
             sites = IvazRules.options(list.sites)
         }
+    }
+}
+
+/// Mano neseniai priskirtas vietinis važtaraštis (`RecentLocal`).
+private struct IvazRecentLocal: Identifiable {
+    let id: String
+    let day: String
+    let time: String
+    let title: String
+    let detail: String
+    let photos: Int
+
+    static func list(_ groups: [IvazGroup]) -> [IvazRecentLocal] {
+        var rows: [IvazRecentLocal] = []
+        for g in groups {
+            for d in g.docs where d.canEdit ?? false {
+                let day = String(g.day.prefix(10))
+                let short = LocalDate(day)?.headerTitle ?? day
+                rows.append(IvazRecentLocal(
+                    id: d.id, day: day, time: d.time, title: "\(short) Nr. \(d.docNo) · \(g.consignorName)",
+                    detail: "\(g.site?.code ?? "") · \(d.summary ?? "")", photos: d.photos ?? 0))
+            }
+        }
+        rows.sort { a, b in
+            if a.day != b.day { return a.day > b.day }
+            return a.time > b.time
+        }
+        return Array(rows.prefix(10))
     }
 }
 
@@ -348,6 +453,8 @@ private struct IvazGroupCard: View {
     let onAssign: ([String], IvazSiteOption, Bool) -> Void
     let onIgnore: ([String], Bool) -> Void
     let onReset: ([String]) -> Void
+    let onEdit: (String) -> Void
+    let onMap: (IvazGroup.Product, SiteBrief?) -> Void
 
     @State private var docsOpen = false
     @State private var unchecked: Set<String> = []
@@ -365,6 +472,12 @@ private struct IvazGroupCard: View {
     private var chosen: IvazSiteOption? {
         let id = manual ?? suggested?.id ?? ""
         return sites.first { $0.id == id }
+    }
+
+    /// Objektas prekės susiejimui: „Nauji" — pasirinktas, „Priskirti" — grupės; kitur nežinomas.
+    private var mapSite: SiteBrief? {
+        if tab == "NEW" { return chosen.map { SiteBrief(id: $0.id, code: $0.code, name: $0.name) } }
+        return tab == "ASSIGNED" ? group.site : nil
     }
 
     private var why: String {
@@ -413,24 +526,43 @@ private struct IvazGroupCard: View {
         return "Ne objektui (\(count))"
     }
 
-    private func productRow(_ p: IvazGroup.Product) -> some View {
-        var state = ""
-        if let map = p.map {
-            if map.skip {
-                state = "ne medžiaga"
-            } else {
-                state = "→ \(map.materialName ?? "") · \(Format.qty(Rules.round4(p.quantity * (map.factor ?? 1)))) "
-                    + (map.materialUnit ?? "")
-            }
-        } else if !(p.local ?? false) {
-            state = "Susieti"
+    /// Mygtuko tekstas prie prekės: „Susieti", „ne medžiaga" arba „→ medžiaga" (`Products`).
+    private func productState(_ p: IvazGroup.Product) -> String {
+        guard let map = p.map else { return "Susieti" }
+        if map.skip { return "ne medžiaga" }
+        var text = "→ \(map.materialName ?? "")"
+        let factor = map.factor ?? 1
+        if factor != 1 || (map.materialUnit ?? p.unit) != p.unit {
+            text += " · \(Format.number(p.quantity * factor, maxFraction: 3)) \(map.materialUnit ?? "")"
         }
+        return text
+    }
+
+    private func productRow(_ p: IvazGroup.Product) -> some View {
+        let canMap = !(p.local ?? false) && !(group.consignorCode ?? "").isEmpty
         return VStack(alignment: .leading, spacing: 1) {
             Text("\(Format.qty(p.quantity)) \(p.unit) \(p.description)").font(.caption).foregroundStyle(Theme.text)
-            if !state.isEmpty {
-                Text(state).font(.caption2).foregroundStyle(p.map == nil ? Theme.warning : Theme.muted)
+            if canMap {
+                Button(productState(p)) { onMap(p, mapSite) }
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(p.map == nil ? Theme.warning : Theme.primary)
+                    .buttonStyle(.borderless)
+                    .disabled(busy)
             }
         }
+    }
+
+    private func localLink(_ d: IvazGroup.Doc) -> String {
+        let photos = d.photos ?? 0
+        return "Vietinis Nr. \(d.docNo)" + (photos > 0 ? " · nuotr. \(photos)" : "") + " — "
+            + ((d.canEdit ?? false) ? "taisyti" : "peržiūrėti")
+    }
+
+    private func docTitle(_ d: IvazGroup.Doc) -> String {
+        var text = "\(IvazRules.localTime(d.time)) · Nr. \(d.docNo)"
+        if d.isLocal { text += " · Vietinis" }
+        if let n = d.photos, n > 0 { text += " · nuotr. \(n)" }
+        return text
     }
 
     @ViewBuilder
@@ -447,6 +579,14 @@ private struct IvazGroupCard: View {
             .foregroundStyle(Theme.primary)
         }
         .buttonStyle(.borderless)
+        if !docsOpen {
+            // Suskleista — greitas kelias prie vietinio (pridėti nuotrauką, pataisyti kiekį).
+            ForEach(group.docs.filter(\.isLocal)) { d in
+                Button(localLink(d)) { onEdit(d.id) }
+                    .font(.caption)
+                    .buttonStyle(.borderless)
+            }
+        }
         if docsOpen {
             Button {
                 unchecked = unchecked.isEmpty ? Set(group.docs.map(\.id)) : []
@@ -464,7 +604,7 @@ private struct IvazGroupCard: View {
                         Image(systemName: unchecked.contains(d.id) ? "square" : "checkmark.square.fill")
                             .foregroundStyle(Theme.primary)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text("\(IvazRules.localTime(d.time)) · Nr. \(d.docNo)").font(.caption).foregroundStyle(Theme.text)
+                            Text(docTitle(d)).font(.caption).foregroundStyle(Theme.text)
                             if let summary = d.summary, !summary.isEmpty {
                                 Text(summary).font(.caption2).foregroundStyle(Theme.muted)
                             }
@@ -481,6 +621,12 @@ private struct IvazGroupCard: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                if d.isLocal {
+                    Button((d.canEdit ?? false) ? "Taisyti, nuotraukos" : "Peržiūrėti") { onEdit(d.id) }
+                        .font(.caption)
+                        .buttonStyle(.borderless)
+                        .padding(.leading, 26)
+                }
             }
             Text(unchecked.isEmpty
                 ? "Veiksmas taikomas visiems; nuimkite varneles, jei reikia tik dalies."

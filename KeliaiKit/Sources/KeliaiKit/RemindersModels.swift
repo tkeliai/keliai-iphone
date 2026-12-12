@@ -95,6 +95,75 @@ public enum ReminderRules {
         }
     }
 
+    // „Kas ką gauna" (veb `RemindersGuide`, taisyklės — `packages/shared/src/reminders.ts`).
+
+    /// Priminimų rūšys (`reminderKinds`).
+    public static let kinds = ["fact", "factTeam", "approvals", "hours"]
+    /// Pareigos aprašymo lentelėje (`positions`).
+    public static let positions = ["DIR", "DPVV", "TD", "PV", "DV", "PK", "FIN", "SK", "DISPATCHER"]
+
+    /// Kas gali gauti (`reminderKindInfo.who`).
+    public static func who(_ kind: String) -> String {
+        switch kind {
+        case "fact": "Objekto darbų vadovas (DV) — savo objektai."
+        case "factTeam": "Vadovai: PV — savo objektai, kiti — visi vykdomi objektai."
+        case "approvals": "Vadovai: PV — savo objektai, kiti — visi."
+        case "hours": "Objekto darbų vadovas (DV) — savo objektai."
+        default: ""
+        }
+    }
+
+    /// Kaip priminimas dingsta (`reminderKindInfo.closes`).
+    public static func closes(_ kind: String) -> String {
+        switch kind {
+        case "fact": "Įvedus tos dienos faktą arba pažymėjus „Nedirbta\" (lietus, nebuvo fronto)."
+        case "factTeam": "Kai darbų vadovas įveda faktą (arba pažymima „Nedirbta\")."
+        case "approvals": "Patvirtinus ar atmetus pasiūlymą / darbo įrašą."
+        case "hours": "Įvedus žmonių valandas (žiniaraštis) arba pažymėjus „Nedirbta\"."
+        default: ""
+        }
+    }
+
+    /// Rolė pagal pareigas aprašyme (veb `rolesOf`): DV — darbų vadovas, DIR / DPVV / TD — Vadovybė, kiti — PV.
+    public static func guideRoles(_ position: String) -> [String] {
+        switch position {
+        case "DV": ["FOREMAN"]
+        case "DIR", "DPVV", "TD": ["EXECUTIVE"]
+        default: ["MANAGER"]
+        }
+    }
+
+    /// Numatytieji priminimai pagal pareigas (`defaultReminderKinds`).
+    public static func defaultKinds(position: String?, roles: [String]) -> [String] {
+        switch position {
+        case "DV": return ["fact"]
+        case "PV": return ["factTeam", "approvals"]
+        case "TD": return ["approvals"]
+        case "DPVV", "DIR": return ["factTeam"]
+        case nil:
+            let manager = roles.contains { $0 == "MANAGER" || $0 == "EXECUTIVE" || $0 == "ADMIN" }
+            return roles.contains("FOREMAN") && !manager ? ["fact"] : []
+        default: return []
+        }
+    }
+
+    /// Kuriuos priminimus verta siūlyti (`availableReminderKinds`).
+    public static func availableKinds(inManagers: Bool, manager: Bool) -> [String] {
+        kinds.filter { kind in
+            let own = inManagers && (kind == "fact" || kind == "hours")
+            let team = manager && (kind == "factTeam" || kind == "approvals")
+            return own || team
+        }
+    }
+
+    /// Ką pareigoms galima įsijungti papildomai (aprašymo stulpelis „Galima įsijungti").
+    public static func optionalKinds(position: String) -> [String] {
+        let roles = guideRoles(position)
+        let defaults = defaultKinds(position: position, roles: roles)
+        let manager = roles.contains { $0 == "ADMIN" || $0 == "EXECUTIVE" || $0 == "MANAGER" }
+        return availableKinds(inManagers: true, manager: manager).filter { !defaults.contains($0) }
+    }
+
     public static func frequencyLabel(_ value: String) -> String {
         value == "weekly" ? "Pirmadieniais" : "Darbo dienomis"
     }
@@ -206,6 +275,8 @@ public struct DutyRule: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let title: String
     public let note: String?
+    /// Pareigos, kurioms skirta (`DIR`, `PV`, …).
+    public let positions: [String]?
     public let active: Bool?
     public let schedule: String?
     public let current: Current

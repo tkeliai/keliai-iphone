@@ -81,12 +81,20 @@ public struct BoardMachine: Codable, Sendable, Equatable, Identifiable {
     public let repairs: [MachineRepair]?
     public let name: String
     public let `operator`: String?
+    public let operatorId: String?
     public let operatorName: String?
+    public let withOperator: Bool?
     public let plate: String?
     public let owned: Bool?
     public let lessor: String?
+    public let rate: Double?
     public let status: String
     public let note: String?
+    public let fuel: String?
+    public let meter: String?
+    public let normKm: Double?
+    public let normHours: Double?
+    public let normNote: String?
     public let assignments: [WeekAssignment]
 
     public init(id: String, typeId: String, name: String, code: String? = nil, status: String = "WORKING",
@@ -99,12 +107,20 @@ public struct BoardMachine: Codable, Sendable, Equatable, Identifiable {
         self.repairs = repairs
         self.name = name
         `operator` = nil
+        operatorId = nil
         operatorName = nil
+        withOperator = nil
         plate = nil
         owned = nil
         lessor = nil
+        rate = nil
         self.status = status
         note = nil
+        fuel = nil
+        meter = nil
+        normKm = nil
+        normHours = nil
+        normNote = nil
         self.assignments = assignments
     }
 
@@ -153,12 +169,22 @@ public struct BoardEmployee: Codable, Sendable, Equatable, Identifiable {
     public let id: String
     public let name: String
     public let assignments: [WeekAssignment]
+    /// Pareigos (Vecticum), pvz. „Mechanizatorius".
+    public let jobTitle: String?
+    /// Kitos įmonės žmogus — įmonės pavadinimas.
+    public let company: String?
 
-    public init(id: String, name: String, assignments: [WeekAssignment] = []) {
+    public init(id: String, name: String, assignments: [WeekAssignment] = [], jobTitle: String? = nil,
+                company: String? = nil) {
         self.id = id
         self.name = name
         self.assignments = assignments
+        self.jobTitle = jobTitle
+        self.company = company
     }
+
+    /// „Vardas · Įmonė" (`nameWithCompany`).
+    public var label: String { (company ?? "").isEmpty ? name : "\(name) · \(company ?? "")" }
 }
 
 public struct MachineryBoard: Codable, Sendable, Equatable {
@@ -244,6 +270,186 @@ public struct MachineMoveInput: Encodable, Sendable {
     }
 }
 
+/// `PUT /api/machinery/machines/{id}` — mašinos kortelė (keičia tas, kas skirsto techniką).
+public struct MachineInput: Encodable, Sendable {
+    public var typeId: String
+    public var name: String
+    public var plate: String?
+    public var code: String?
+    public var `operator`: String?
+    public var operatorId: String?
+    public var withOperator: Bool
+    public var owned: Bool
+    public var lessor: String?
+    public var rate: Double?
+    public var status: String
+    public var note: String?
+    /// Kelionės lapų laukai siunčiami tik kai modulis įjungtas (kitaip — nekeičiami).
+    public var waybills: Bool
+    public var fuel: String?
+    public var meter: String?
+    public var normKm: Double?
+    public var normHours: Double?
+    public var normNote: String?
+
+    public init(typeId: String, name: String, plate: String?, code: String?, operator: String?, operatorId: String?,
+                withOperator: Bool, owned: Bool, lessor: String?, rate: Double?, status: String, note: String?,
+                waybills: Bool = false, fuel: String? = nil, meter: String? = nil, normKm: Double? = nil,
+                normHours: Double? = nil, normNote: String? = nil) {
+        self.typeId = typeId
+        self.name = name
+        self.plate = plate
+        self.code = code
+        self.operator = `operator`
+        self.operatorId = operatorId
+        self.withOperator = withOperator
+        self.owned = owned
+        self.lessor = lessor
+        self.rate = rate
+        self.status = status
+        self.note = note
+        self.waybills = waybills
+        self.fuel = fuel
+        self.meter = meter
+        self.normKm = normKm
+        self.normHours = normHours
+        self.normNote = normNote
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case typeId, name, plate, code, `operator`, operatorId, withOperator, owned, lessor, rate, status, note, fuel,
+             meter, normKm, normHours, normNote
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(typeId, forKey: .typeId)
+        try c.encode(name, forKey: .name)
+        try c.encodeOrNull(plate, forKey: .plate)
+        try c.encodeOrNull(code, forKey: .code)
+        try c.encodeOrNull(`operator`, forKey: .operator)
+        try c.encodeOrNull(operatorId, forKey: .operatorId)
+        try c.encode(withOperator, forKey: .withOperator)
+        try c.encode(owned, forKey: .owned)
+        try c.encodeOrNull(lessor, forKey: .lessor)
+        try c.encodeOrNull(rate, forKey: .rate)
+        try c.encode(status, forKey: .status)
+        try c.encodeOrNull(note, forKey: .note)
+        if waybills {
+            try c.encodeOrNull(fuel, forKey: .fuel)
+            try c.encodeOrNull(meter, forKey: .meter)
+            try c.encodeOrNull(normKm, forKey: .normKm)
+            try c.encodeOrNull(normHours, forKey: .normHours)
+            try c.encodeOrNull(normNote, forKey: .normNote)
+        }
+    }
+}
+
+/// Pastaba arba gedimas apie mašiną (`MachineConditionNote`).
+public struct MachineConditionNote: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let kind: String
+    public let text: String
+    public let canWork: Bool
+    public let author: String
+    public let createdAt: String
+    public let resolvedBy: String?
+    public let resolvedAt: String?
+    public let resolution: String?
+}
+
+/// Remontas / neprieinamumas mašinos kortelėje (`MachineRepair` su id).
+public struct MachineRepairRow: Codable, Sendable, Equatable, Identifiable {
+    public let id: String
+    public let from: String
+    public let to: String
+    public let kind: String
+    public let comment: String
+    public let status: String
+    public let actualFrom: String?
+    public let actualTo: String?
+    public let noteId: String?
+    public let stamp: String?
+}
+
+/// `GET /api/machinery/machines/{id}/condition`.
+public struct MachineCondition: Codable, Sendable, Equatable {
+    public let notes: [MachineConditionNote]
+    public let repairs: [MachineRepairRow]
+    public let canManage: Bool
+    public let machineLabel: String?
+}
+
+/// `POST /api/machinery/machines/{id}/notes` — pranešimas apie mašiną.
+public struct MachineNoteInput: Encodable, Sendable {
+    public let kind: String
+    public let text: String
+    public let canWork: Bool
+    /// Pakartotinis siuntimas to paties pranešimo nedubliuoja.
+    public let clientOperationId: String
+
+    public init(kind: String, text: String, canWork: Bool, clientOperationId: String) {
+        self.kind = kind
+        self.text = text
+        self.canWork = canWork
+        self.clientOperationId = clientOperationId
+    }
+}
+
+/// `PUT /api/machinery/notes/{id}/resolve`.
+public struct MachineResolutionInput: Encodable, Sendable {
+    public let comment: String
+
+    public init(comment: String) {
+        self.comment = comment
+    }
+}
+
+/// `POST /api/machinery/machines/{id}/repairs`, `PUT /api/machinery/repairs/{id}`.
+public struct MachineRepairInput: Encodable, Sendable {
+    public let from: String
+    public let to: String
+    public let kind: String
+    public let comment: String
+    public let status: String
+    public let actualFrom: String?
+    public let actualTo: String?
+    public let noteId: String?
+    /// Redaguojant — remonto žyma (pasenusi forma → 409).
+    public let expectedStamp: String?
+
+    public init(from: String, to: String, kind: String, comment: String, status: String, actualFrom: String? = nil,
+                actualTo: String? = nil, noteId: String? = nil, expectedStamp: String? = nil) {
+        self.from = from
+        self.to = to
+        self.kind = kind
+        self.comment = comment
+        self.status = status
+        // Kaip vebe: faktinės datos — tik pradėtam / baigtam remontui.
+        self.actualFrom = status == "PLANNED" ? nil : actualFrom
+        self.actualTo = status == "DONE" ? actualTo : nil
+        self.noteId = noteId
+        self.expectedStamp = expectedStamp
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case from, to, kind, comment, status, actualFrom, actualTo, noteId, expectedStamp
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(from, forKey: .from)
+        try c.encode(to, forKey: .to)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(comment, forKey: .comment)
+        try c.encode(status, forKey: .status)
+        try c.encodeOrNull(actualFrom, forKey: .actualFrom)
+        try c.encodeOrNull(actualTo, forKey: .actualTo)
+        try c.encodeOrNull(noteId, forKey: .noteId)
+        try c.encodeIfPresent(expectedStamp, forKey: .expectedStamp)
+    }
+}
+
 /// `{ok, warnings?}` — atsakymas su perspėjimais.
 public struct OkWarnings: Codable, Sendable {
     public let warnings: [String]?
@@ -266,6 +472,73 @@ public struct MachineryCover: Sendable, Equatable {
 }
 
 public enum MachineryRules {
+    public static let statuses = ["WORKING", "REPAIR", "RETIRED"]
+    public static let fuels = ["DIESEL", "PETROL", "GAS"]
+    public static let meters = ["KM", "MOTO", "BOTH"]
+    public static let repairKinds = ["PLANNED", "REPAIR", "INSPECTION", "OTHER"]
+    public static let repairStatuses = ["PLANNED", "ACTIVE", "DONE"]
+
+    public static func statusLabel(_ status: String) -> String {
+        switch status {
+        case "WORKING": "Dirba"
+        case "REPAIR": "Remonte"
+        case "RETIRED": "Nurašyta"
+        default: status
+        }
+    }
+
+    public static func fuelLabel(_ fuel: String) -> String {
+        switch fuel {
+        case "DIESEL": "Dyzelinas"
+        case "PETROL": "Benzinas"
+        case "GAS": "Dujos"
+        default: fuel
+        }
+    }
+
+    public static func meterLabel(_ meter: String) -> String {
+        switch meter {
+        case "KM": "Spidometras (km)"
+        case "MOTO": "Motovalandos"
+        case "BOTH": "Spidometras ir motovalandos"
+        default: meter
+        }
+    }
+
+    public static func repairKindLabel(_ kind: String) -> String {
+        switch kind {
+        case "PLANNED": "Planinis remontas"
+        case "REPAIR": "Remontas"
+        case "INSPECTION": "TA"
+        case "OTHER": "Kita"
+        default: kind
+        }
+    }
+
+    public static func repairStatusLabel(_ status: String) -> String {
+        switch status {
+        case "PLANNED": "Planuojamas"
+        case "ACTIVE": "Vyksta"
+        case "DONE": "Baigtas"
+        default: status
+        }
+    }
+
+    /// Ar galima skirti technikos operatoriumi: mechanizatorius arba pareigos nežinomos (`canOperate`).
+    public static func canOperate(_ jobTitle: String?) -> Bool {
+        let t = (jobTitle ?? "").lowercased()
+        let known = t.contains("darbinink") || t.contains("mechanizator") || t.contains("vairuotoj")
+        return !known || t.contains("mechanizator")
+    }
+
+    /// Formos skaičius („45,50"): tuščia — `nil` (išvalyti); neteisingas — klaida.
+    public static func optionalNumber(_ text: String) -> Result<Double?, MachineNumberError> {
+        let t = text.trimmingCharacters(in: .whitespaces)
+        if t.isEmpty { return .success(nil) }
+        guard let v = Rules.parseNumber(t), v >= 0 else { return .failure(MachineNumberError()) }
+        return .success(v)
+    }
+
     /// Remonto dienos savaitėje (kaukė) — `repairMask`.
     public static func repairMask(_ repairs: [MachineRepair]?, week: String, today: String) -> Int {
         guard let repairs, !repairs.isEmpty, let start = LocalDate(week) else { return 0 }
@@ -339,4 +612,9 @@ public enum MachineryRules {
 
     /// Šiandienos savaitės dienos numeris Vilniuje: Pr = 0 … Sk = 6.
     public static func todayIndex(_ today: LocalDate = LocalDate.today()) -> Int { today.weekdayIndex }
+}
+
+/// Neteisingas skaičius formos lauke.
+public struct MachineNumberError: Error, Sendable, Equatable {
+    public init() {}
 }

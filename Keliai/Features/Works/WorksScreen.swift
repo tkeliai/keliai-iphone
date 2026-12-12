@@ -169,7 +169,9 @@ struct WorksScreen: View {
                 works: d.works, behind: d.behindWorks, others: d.otherWorks, overrides: overrides,
                 disabled: d.locked, date: d.date, writing: writing,
                 onDone: { work, quantity in save(work, quantity, date: d.date) },
-                onReveal: { id in reveal(id, proxy) })
+                onReveal: { id in reveal(id, proxy) },
+                voiceSiteId: app.has("voice") && d.estimateId != nil ? d.siteId : nil,
+                onVoice: { picks in await saveVoice(picks, date: d.date) })
                 // Objektas ir diena: pasikeitus — nauja būsena (pasirinkti darbai, ✓ tikslai).
                 .id("\(d.siteId).\(d.date)")
         }
@@ -243,6 +245,23 @@ struct WorksScreen: View {
         }
     }
 
+    /// Balso pasiūlymai įrašomi po vieną (kaip web `applyVoice`); grąžina neįrašytų eilučių id.
+    private func saveVoice(_ picks: [VoicePick], date: String) async -> [String] {
+        var failed: [String] = []
+        for p in picks {
+            let input = ProgressInput(estimateLineId: p.id, date: String(date.prefix(10)), quantity: p.quantity)
+            do {
+                try await app.api.run("PUT", "/api/field/progress", body: input)
+                overrides[p.id] = p.quantity
+            } catch {
+                app.handle(error)
+                failed.append(p.id)
+            }
+        }
+        if failed.count < picks.count { app.changed() }
+        return failed
+    }
+
     /// `PUT /api/field/progress` nustato dienos kiekį (0 — pašalinti). Reikšmė rodoma iškart.
     private func save(_ work: FieldWork, _ quantity: Double, date: String) {
         let id = work.estimateLineId
@@ -304,6 +323,9 @@ struct WorksListView: View {
     let writing: Set<String>
     let onDone: (FieldWork, Double) -> Void
     let onReveal: (String) -> Void
+    /// Balso įvedimas (modulis `voice`) — tik vieno objekto dienai su sąmata.
+    let voiceSiteId: String?
+    let onVoice: (([VoicePick]) async -> [String])?
 
     @State private var extra: [FieldWork] = []
     @State private var behindTargets: [String: Double] = [:]
@@ -312,6 +334,7 @@ struct WorksListView: View {
     @State private var behindOpen = false
     @State private var finishedOpen = false
     @State private var picking = false
+    @State private var speaking = false
     @State private var editingWork: FieldWork?
     @State private var editingOpen = false
     @State private var text = ""
@@ -320,7 +343,8 @@ struct WorksListView: View {
 
     init(works: [FieldWork], behind: [FieldWork], others: [FieldWork], overrides: [String: Double],
          disabled: Bool, date: String, writing: Set<String>,
-         onDone: @escaping (FieldWork, Double) -> Void, onReveal: @escaping (String) -> Void) {
+         onDone: @escaping (FieldWork, Double) -> Void, onReveal: @escaping (String) -> Void,
+         voiceSiteId: String? = nil, onVoice: (([VoicePick]) async -> [String])? = nil) {
         self.works = works
         self.behind = behind
         self.others = others
@@ -330,6 +354,8 @@ struct WorksListView: View {
         self.writing = writing
         self.onDone = onDone
         self.onReveal = onReveal
+        self.voiceSiteId = voiceSiteId
+        self.onVoice = onVoice
         var open = Set<String>()
         for w in works where !WorksListView.isFinished(w) { open.insert(w.estimateLineId) }
         _seenOpen = State(initialValue: open)
@@ -450,6 +476,11 @@ struct WorksListView: View {
                        locked: m.lockedIds.contains(w.estimateLineId))
             }
         }
+        .sheet(isPresented: $speaking) {
+            if let siteId = voiceSiteId {
+                VoiceSheet(siteId: siteId, date: date) { picks in await applyVoice(picks, listIds: m.listIds) }
+            }
+        }
         .alert(editingTitle, isPresented: $editingOpen) {
             TextField(editingWork?.unit ?? "", text: $text)
                 .keyboardType(.decimalPad)
@@ -475,6 +506,15 @@ struct WorksListView: View {
                 .font(.caption)
                 .foregroundStyle(Theme.muted)
             Spacer(minLength: 0)
+            if voiceSiteId != nil, onVoice != nil, !disabled {
+                Button {
+                    speaking = true
+                } label: {
+                    Label("Pasakyti", systemImage: "mic")
+                        .font(.footnote.weight(.semibold))
+                }
+                .buttonStyle(.borderless)
+            }
             if !others.isEmpty {
                 Button {
                     picking = true
@@ -650,6 +690,16 @@ struct WorksListView: View {
         inputError = nil
         let value = Rules.round4(n)
         if value != w.doneQty { commit(w, value) }
+    }
+
+    /// Patvirtinti balso pasiūlymai: eilutė įtraukiama į sąrašą (jei jos nebuvo) ir įrašomas kiekis.
+    private func applyVoice(_ picks: [VoicePick], listIds: Set<String>) async -> [String] {
+        guard let onVoice else { return picks.map(\.id) }
+        let all = works + behind + others
+        for p in picks where !listIds.contains(p.id) && !extra.contains(where: { $0.estimateLineId == p.id }) {
+            if let w = all.first(where: { $0.estimateLineId == p.id }) { extra.append(w) }
+        }
+        return await onVoice(picks)
     }
 
     /// Perkelia „nebaigtą" darbą į šiandienos sąrašą; ✓ tikslas — trūkstamas kiekis.

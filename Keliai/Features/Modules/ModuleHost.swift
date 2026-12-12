@@ -3,7 +3,7 @@ import SwiftUI
 
 /// Ekranai, atidaromi iš „Pradžios" plytelių ir „Daugiau" (veb `/m/...`).
 enum ModuleScreen: String, Identifiable {
-    case journal, orders, materials, waybills, ivaz, myHours, reminders, tasks, myActions
+    case journal, orders, materials, waybills, ivaz, myHours, reminders, tasks, myActions, help, pilot
 
     var id: String { rawValue }
 }
@@ -42,6 +42,8 @@ struct ModuleHost: View {
         case .reminders: RemindersScreen()
         case .tasks: TasksScreen()
         case .myActions: MyActionsScreen()
+        case .help: HelpScreen()
+        case .pilot: PilotGuideScreen()
         }
     }
 }

@@ -218,7 +218,7 @@ struct OrdersScreen: View {
         }
         ForEach(list) { m in
             NavigationLink {
-                OrdersMachineDetail(board: board, machine: m)
+                MachineCardScreen(board: board, machine: m) { Task { await load() } }
             } label: {
                 HStack(spacing: 8) {
                     if let code = m.code {
@@ -619,58 +619,5 @@ private struct OrdersMoveSheet: View {
         error = await onMove(target, days)
         busy = false
         if error == nil { dismiss() }
-    }
-}
-
-/// Mašinos kortelė (tik peržiūra): duomenys ir paskyrimai artimiausioms savaitėms.
-private struct OrdersMachineDetail: View {
-    let board: MachineryBoard
-    let machine: BoardMachine
-
-    private func site(_ id: String) -> String {
-        board.sites.first { $0.id == id }.map { "\($0.code) · \($0.name)" } ?? "—"
-    }
-
-    var body: some View {
-        List {
-            Section {
-                line("Tipas", machine.typeName)
-                line("Valst. nr.", machine.plate)
-                line("Operatorius", machine.driver)
-                line("Nuomotojas", machine.lessor)
-                line("Pastaba", machine.note)
-                if machine.status == "REPAIR" {
-                    Text("Remontas").foregroundStyle(Theme.error)
-                }
-            }
-            Section("Paskyrimai") {
-                let list = machine.assignments.filter { board.weeks.contains($0.week) }.sorted { $0.week < $1.week }
-                if list.isEmpty {
-                    Text("—").foregroundStyle(Theme.muted)
-                }
-                ForEach(list.indices, id: \.self) { i in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(site(list[i].siteId)).font(.subheadline).foregroundStyle(Theme.text)
-                        Text("Savaitė nuo \(IsoStamp.md(list[i].week)) · \(WeekMask.label(list[i].days))")
-                            .font(.caption)
-                            .foregroundStyle(Theme.muted)
-                    }
-                }
-            }
-        }
-        .navigationTitle([machine.code, machine.name].compactMap { $0 }.joined(separator: " "))
-        .navigationBarTitleDisplayMode(.inline)
-    }
-
-    @ViewBuilder
-    private func line(_ title: String, _ value: String?) -> some View {
-        if let value, !value.isEmpty {
-            HStack(alignment: .top) {
-                Text(title).foregroundStyle(Theme.muted)
-                Spacer(minLength: 12)
-                Text(value).foregroundStyle(Theme.text).multilineTextAlignment(.trailing)
-            }
-            .font(.subheadline)
-        }
     }
 }

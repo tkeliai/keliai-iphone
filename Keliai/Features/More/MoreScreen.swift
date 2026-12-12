@@ -1,7 +1,7 @@
 import KeliaiKit
 import SwiftUI
 
-/// „Daugiau" (docs/04): naudotojas, pranešimas apie klaidą, nuorodos į veb versiją, atsijungimas.
+/// „Daugiau" (docs/04): naudotojas, pranešimas apie klaidą, pagalba, nuoroda į veb versiją, atsijungimas.
 struct MoreScreen: View {
     @Environment(AppModel.self) private var app
     @Environment(\.openURL) private var openURL
@@ -42,9 +42,9 @@ struct MoreScreen: View {
                     if app.has("feedback") {
                         row("Pranešti apie klaidą ar pageidavimą", "plus.bubble") { reporting = true }
                     }
-                    row("Pagalba", "lifepreserver", external: true) { openWeb("m/pagalba") }
+                    row("Pagalba", "lifepreserver") { screen = .help }
                     if app.mode?.notice?.kind == "pilot" {
-                        row("Piloto instrukcija", "book", external: true) { openWeb("m/pilotas") }
+                        row("Piloto instrukcija", "book") { screen = .pilot }
                     }
                     row("Kompiuterio versija", "desktopcomputer", external: true) { openURL(app.server.url) }
                 }
@@ -143,10 +143,6 @@ struct MoreScreen: View {
         .buttonStyle(.plain)
     }
 
-    private func openWeb(_ path: String) {
-        openURL(app.server.url.appendingPathComponent(path))
-    }
-
     /// Eilutės „Mano valandos" ir priminimų skaičius — klaidos nerodomos.
     private func loadHints() async {
         let api = app.api
@@ -165,7 +161,8 @@ struct MoreScreen: View {
 }
 
 /// „Pranešti": klaida arba pageidavimas + kuriame ekrane buvo ir aplinka (`POST /api/feedback`).
-private struct FeedbackSheet: View {
+/// Atidaromas ir iš piloto instrukcijos.
+struct FeedbackSheet: View {
     @Environment(AppModel.self) private var app
     @Environment(\.dismiss) private var dismiss
 

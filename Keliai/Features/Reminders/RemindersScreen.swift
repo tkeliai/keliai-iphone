@@ -42,15 +42,14 @@ struct RemindersScreen: View {
                         notice = text
                         Task { await load() }
                     }
-                    if app.has("tasks") {
-                        Button {
-                            openURL(app.server.url.appendingPathComponent("m/priminimai/kas-ka-gauna"))
-                        } label: {
-                            Label("Kas kokius priminimus ir užduotis gauna", systemImage: "arrow.up.right")
-                                .font(.footnote)
-                        }
-                        .buttonStyle(.borderless)
+                    // „Kas ką gauna" — aprašymas programėlėje (vebe nuoroda rodoma visada).
+                    NavigationLink {
+                        RemindersGuideScreen()
+                    } label: {
+                        Label("Kas kokius priminimus ir užduotis gauna", systemImage: "info.circle")
+                            .font(.footnote)
                     }
+                    .buttonStyle(.borderless)
                 } else if loading {
                     ProgressView().frame(maxWidth: .infinity).padding(24)
                 }
