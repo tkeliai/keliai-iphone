@@ -134,7 +134,8 @@ MDM (Intune входит в часть планов Microsoft 365 — спрос
 ## Источники
 
 - [Apple: SDK minimum requirements](https://developer.apple.com/news/upcoming-requirements/) —
-  с 2026-04-28 сборки только из Xcode 26 / iOS 26 SDK.
+  с 2026-04-28 сборки только из Xcode 26 / iOS 26 SDK; с апреля 2027 — только из iOS 27 SDK
+  (предупреждение ITMS-90725), поэтому CI с 2026-12-12 собирает на раннере `xcode-27`.
 - [Apple: Submit your apps](https://developer.apple.com/ios/submit/).
 - [Apple: Get started with Xcode Cloud](https://developer.apple.com/xcode-cloud/get-started) — 25
   часов в месяц в составе Apple Developer Program.

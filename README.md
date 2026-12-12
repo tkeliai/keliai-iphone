@@ -54,7 +54,7 @@ open Keliai.xcodeproj
 `.github/workflows/ios.yml` — на каждый push в `main` и каждый pull request:
 
 - **kit** (Linux, контейнер `swift:6.2-noble`): `swift test` в `KeliaiKit`;
-- **app** (`macos-26`, последний стабильный Xcode): `xcodegen generate`, сборка Release для
+- **app** (`xcode-27`, последний стабильный Xcode 27): `xcodegen generate`, сборка Release для
   симулятора без подписи, затем `xcodebuild test` на самом новом доступном симуляторе iPhone.
   Журналы сборки и `tests.xcresult` сохраняются артефактом `ios-logs` на 7 дней.
 

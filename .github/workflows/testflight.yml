@@ -21,7 +21,7 @@ concurrency:
 
 jobs:
   beta:
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 60
     environment: testflight
     defaults:
@@ -36,7 +36,7 @@ jobs:
         run: |
           xcodebuild -version
           bash scripts/ci-xcodegen.sh
-          # macos-26 atvaizde fastlane jau yra; jei kada išimtų — įdiegiame.
+          # xcode-27 atvaizde fastlane jau yra; jei kada išimtų — įdiegiame.
           command -v fastlane >/dev/null || gem install fastlane --no-document
           fastlane --version | tail -1
       - name: Versija iš žymos

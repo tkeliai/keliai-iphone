@@ -12,7 +12,7 @@
   Логику, которую можно проверить без телефона, клади сюда.
 - `Keliai/` — приложение (SwiftUI): `App/`, `UI/`, `Features/`, `Resources/` (каталог ресурсов).
   `KeliaiTests/` — XCTest, `@testable import Keliai`.
-- CI — `.github/workflows/ios.yml`: `swift test` на Linux + сборка и тесты на `macos-26`.
+- CI — `.github/workflows/ios.yml`: `swift test` на Linux + сборка и тесты на `xcode-27` (Xcode 27).
   Выпуск — `.github/workflows/testflight.yml` → `fastlane beta` (`fastlane/Fastfile`).
 
 ## Правила
