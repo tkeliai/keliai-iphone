@@ -31,6 +31,10 @@ targets:
     platform: iOS
     sources:
       - path: Keliai
+        excludes: ["Resources/PrivacyInfo.xcprivacy"]
+      # Privatumo manifestas — aiškiai į „Copy Bundle Resources“ (Apple to reikalauja).
+      - path: Keliai/Resources/PrivacyInfo.xcprivacy
+        buildPhase: resources
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: lt.tkeliai.keliai

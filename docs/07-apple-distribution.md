@@ -52,7 +52,11 @@
 - `ITSAppUsesNonExemptEncryption = NO` в `Info.plist` (только стандартный HTTPS) — иначе каждая
   сборка спрашивает про экспорт шифрования.
 - `PrivacyInfo.xcprivacy` (Privacy Manifest) — обязателен, если используются API с «обязательной
-  причиной»; `UserDefaults` — из их числа (причина `CA92.1`).
+  причиной»; `UserDefaults` — из их числа (причина `CA92.1`). Лежит в
+  `Keliai/Resources/PrivacyInfo.xcprivacy` (в `project.yml` — явно в ресурсы): трекинга нет, типы
+  данных — как в таблице «App Privacy» ниже, всё «App Functionality». Тест
+  `KeliaiTests/AppleRequirementsTests.swift` проверяет, что манифест и тексты разрешений попали в
+  пакет приложения.
 
 ## Тексты разрешений (`Info.plist`, на литовском)
 
