@@ -40,6 +40,15 @@
 - URL-схема для входа — `keliai` (`keliai://auth`, см. `06`, M1).
 - Подпись — «Automatically manage signing» в Xcode с командой компании.
 - Capabilities: на старте ничего особого. Позже — Push Notifications (L1), Associated Domains (L3).
+  Push (код готов, 2026-12-12): 1) в Apple Developer у App ID включить Push Notifications;
+  2) создать ключ APNs (.p8) — он нужен только серверу (`APNS_KEY_ID`, `APNS_TEAM_ID`,
+  `APNS_PRIVATE_KEY`), в этот репозиторий не кладётся; 3) добавить два файла прав с ключом
+  `aps-environment` — `Keliai/KeliaiDebug.entitlements` (`development`) и
+  `Keliai/KeliaiRelease.entitlements` (`production`: подпись выпуска ручная, значение должно
+  совпасть с профилем App Store) — и в `project.yml` у цели `Keliai` в `settings.configs`
+  указать `CODE_SIGN_ENTITLEMENTS` для `Debug` и `Release`; 4) профиль распространения после
+  шага 1 выпустить заново (`get_provisioning_profile` — один раз с `force: true`).
+  Раньше шага 1 добавлять нельзя — подпись сборки TestFlight упадёт.
 - `ITSAppUsesNonExemptEncryption = NO` в `Info.plist` (только стандартный HTTPS) — иначе каждая
   сборка спрашивает про экспорт шифрования.
 - `PrivacyInfo.xcprivacy` (Privacy Manifest) — обязателен, если используются API с «обязательной

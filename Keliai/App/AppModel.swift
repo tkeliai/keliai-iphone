@@ -55,6 +55,11 @@ final class AppModel {
         didSet { Prefs.set("field.site", siteId) }
     }
 
+    /// Palietus pranešimą: ekranas, kurį „Pradžia" turi atidaryti (paima ir išvalo `HomeView`).
+    var pendingScreen: ModuleScreen?
+    /// Palietus mašinos gedimo pranešimą: mašina, kurios kortelę turi atidaryti „Užsakymai".
+    var pendingMachineId: String?
+
     /// Didinama po pakeitimų, kurie paliečia kitų ekranų duomenis.
     var revision = 0
 
@@ -115,6 +120,8 @@ final class AppModel {
             activeDay = today
             date = today
         }
+        // Programėlė atidaryta — skaičius nuo piktogramos nuimamas.
+        PushCenter.clearBadge()
         guard phase == .ready else { return }
         if let mode: Mode = try? await api.get("/api/auth/mode") { self.mode = mode }
         revision += 1
@@ -140,7 +147,38 @@ final class AppModel {
             return
         }
         phase = .ready
+        if let owner = PushCenter.owner(server: server, me: me) {
+            let client = api
+            Task { await PushCenter.shared.sync(api: client, owner: owner) }
+        }
         await loadSites()
+    }
+
+    // MARK: - Pranešimai
+
+    /// Paliestas pranešimas: atidaromas pranešimo ekranas (per sistemos „Pradžią").
+    func open(_ route: PushRoute) {
+        // Pranešimai — sistemos naudotojui. Be sistemos sesijos (vairuotojas ar savitarna, prisijungę
+        // SMS) žmogus lieka savo dalyje, o ne metamas į Microsoft prisijungimą.
+        guard token != nil else { return }
+        if space != .system { space = .system }
+        let target: ModuleScreen
+        switch route {
+        case .reminders:
+            target = .reminders
+        case .waybills:
+            target = .waybills
+        case let .machine(id):
+            // Mašinos kortelė — „Užsakymuose" (technikos sąrašas).
+            pendingMachineId = id
+            target = .orders
+        case .home:
+            // Konkretaus ekrano nėra — kas atidaryta (forma), tas ir lieka.
+            return
+        }
+        // „Pradžia" pati nusprendžia: tas pats ekranas jau atidarytas — neliečiamas.
+        pendingScreen = target
+        if !showHome { showHome = true }
     }
 
     func loadSites() async {
@@ -181,12 +219,19 @@ final class AppModel {
     }
 
     func logout() async {
-        if token != nil { try? await api.run("POST", "/api/auth/logout") }
+        if token != nil {
+            // Pirma — įrenginio žetonas (kol sesija dar galioja), tada pati sesija.
+            await PushCenter.shared.signOut(api: api)
+            try? await api.run("POST", "/api/auth/logout")
+        }
         dropSession()
     }
 
     /// 401 bet kur → žetonas ištrinamas, prisijungimo langas.
     func dropSession() {
+        pendingScreen = nil
+        pendingMachineId = nil
+        PushCenter.shared.forgetLocal()
         Keychain.delete(for: server)
         token = nil
         me = nil

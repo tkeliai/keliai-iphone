@@ -42,6 +42,10 @@ struct RemindersScreen: View {
                         notice = text
                         Task { await load() }
                     }
+                    ReminderPushCard(data: data) { text in
+                        notice = text
+                        Task { await load() }
+                    }
                     // „Kas ką gauna" — aprašymas programėlėje (vebe nuoroda rodoma visada).
                     NavigationLink {
                         RemindersGuideScreen()
@@ -58,6 +62,8 @@ struct RemindersScreen: View {
         }
         .background(Theme.background)
         .navigationTitle("Priminimai")
+        // Priminimai peržiūrėti — skaičius nuo programėlės piktogramos nuimamas.
+        .onAppear { PushCenter.clearBadge() }
         .task(id: app.revision) { await load() }
         .sheet(item: $dismissing) { item in
             ReminderDismissSheet(item: item) { dates in
@@ -287,6 +293,113 @@ private struct ReminderDismissSheet: View {
             }
         }
         .presentationDetents([.medium, .large])
+    }
+}
+
+/// „Pranešimai šiame įrenginyje" (veb `Device`): pranešimai į telefoną per APNs.
+private struct ReminderPushCard: View {
+    @Environment(AppModel.self) private var app
+    let data: Reminders
+    let onDone: (String) -> Void
+
+    @State private var on = false
+    @State private var busy = false
+    @State private var error: String?
+
+    private var readOnly: Bool { data.readOnly ?? false }
+    private var devices: Int { data.push?.devices ?? 0 }
+    private var owner: String? { PushCenter.owner(server: app.server, me: app.me) }
+
+    private var hint: String {
+        let state = on
+            ? "Šis įrenginys gauna priminimus — net kai programa uždaryta."
+            : "Įjunkite, kad priminimai ateitų kaip pranešimas į telefoną ar kompiuterį."
+        return devices > 0 ? state + " Jūsų įrenginių, gaunančių pranešimus: \(devices)." : state
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Pranešimai šiame įrenginyje", systemImage: "bell")
+                .font(.subheadline.bold())
+                .foregroundStyle(Theme.text)
+            if let error { ErrorBanner(message: error) }
+            if data.push?.apns != true {
+                Text("Pranešimai į telefoną serveryje dar neįjungti — priminimai matomi tik čia.")
+                    .font(.footnote)
+                    .foregroundStyle(Theme.muted)
+            } else {
+                Text(hint).font(.footnote).foregroundStyle(Theme.muted)
+                HStack(spacing: 8) {
+                    if on {
+                        Button("Išjungti") { disable() }
+                            .buttonStyle(PillButtonStyle())
+                    } else {
+                        Button("Įjungti pranešimus") { enable() }
+                            .buttonStyle(PillButtonStyle(filled: true))
+                    }
+                    if devices > 0 {
+                        Button("Siųsti bandomąjį") { sendTest() }
+                            .buttonStyle(PillButtonStyle())
+                    }
+                }
+                .disabled(busy || readOnly)
+            }
+        }
+        .moduleCard()
+        .task { await refresh() }
+    }
+
+    /// „Įjungta" — tik jei leidimas telefone tebegalioja; tada registracija serveryje pakartojama.
+    private func refresh() async {
+        on = await PushCenter.shared.status(for: owner)
+        guard on, !readOnly, data.push?.apns == true, let owner else { return }
+        await PushCenter.shared.refresh(api: app.api, owner: owner)
+        on = await PushCenter.shared.status(for: owner)
+    }
+
+    private func enable() {
+        guard let owner else { return }
+        let api = app.api
+        run {
+            try await PushCenter.shared.enable(api: api, owner: owner)
+            return "Pranešimai šiame įrenginyje įjungti."
+        }
+    }
+
+    private func disable() {
+        let api = app.api
+        run {
+            try await PushCenter.shared.disable(api: api)
+            return "Pranešimai šiame įrenginyje išjungti."
+        }
+    }
+
+    private func sendTest() {
+        let api = app.api
+        run {
+            let r = try await api.send("POST", "/api/reminders/push/test", body: EmptyBody(), as: PushTestResult.self)
+            return r.sent > 0
+                ? "Bandomasis pranešimas išsiųstas (įrenginių: \(r.sent))."
+                : "Nepavyko išsiųsti — įjunkite pranešimus iš naujo."
+        }
+    }
+
+    private func run(_ work: @escaping () async throws -> String) {
+        guard !busy else { return }
+        busy = true
+        error = nil
+        Task {
+            do {
+                let text = try await work()
+                on = PushCenter.shared.isOn(for: owner)
+                onDone(text)
+            } catch {
+                on = PushCenter.shared.isOn(for: owner)
+                app.handle(error)
+                self.error = (error as? PushError)?.text ?? moduleMessage(error)
+            }
+            busy = false
+        }
     }
 }
 

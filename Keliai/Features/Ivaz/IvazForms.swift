@@ -241,10 +241,9 @@ struct IvazLocalSheet: View {
         .fullScreenCover(item: $viewing) { ref in
             IvazPhotoViewer(photoId: ref.id)
         }
-        .confirmationDialog("Pašalinti nuotrauką?", isPresented: removingShown, titleVisibility: .visible) {
-            Button("Pašalinti", role: .destructive) {
-                if let ref = removing { Task { await removePhoto(ref.id) } }
-            }
+        .confirmationDialog("Pašalinti nuotrauką?", isPresented: removingShown, titleVisibility: .visible,
+                            presenting: removing) { ref in
+            Button("Pašalinti", role: .destructive) { Task { await removePhoto(ref.id) } }
             Button("Atšaukti", role: .cancel) {}
         }
         .confirmationDialog("Ištrinti vietinį važtaraštį Nr. \(doc?.docNo ?? "")?", isPresented: $confirmDelete,

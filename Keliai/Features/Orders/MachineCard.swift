@@ -524,6 +524,16 @@ private struct MachineDataForm: View {
     @State private var error: String?
     /// Mašina, iš kurios užpildyti laukai (pasikeitus — pildoma iš naujo).
     @State private var source: BoardMachine?
+    /// Laukų reikšmės paskutinio užpildymo (ar išsaugojimo) metu — pagal jas matoma, ar forma keista.
+    @State private var filled: [String] = []
+
+    /// Visi formos laukai viena eile (tvarka kaip `fill()`).
+    private var fields: [String] {
+        [typeId, name, plate, code, owned ? "1" : "0", lessor, withOperator ? "1" : "0", operatorId, operatorNote,
+         rate, fuel, meter, normKm, normHours, normNote, status, note]
+    }
+    /// Yra neišsaugotų pakeitimų.
+    private var dirty: Bool { fields != filled }
 
     private var waybills: Bool { app.has("waybills") }
     private var rented: Bool { !owned && withOperator }
@@ -554,7 +564,10 @@ private struct MachineDataForm: View {
         }
         .disabled(saving)
         .onAppear(perform: fill)
-        .onChange(of: machine) { _, _ in fill() }
+        // Sąrašui atsinaujinus fone neišsaugoti pakeitimai neperrašomi.
+        .onChange(of: machine) { _, _ in
+            if !dirty { fill() }
+        }
     }
 
     private var mainSection: some View {
@@ -660,6 +673,13 @@ private struct MachineDataForm: View {
         normNote = machine.normNote ?? ""
         status = machine.status
         note = machine.note ?? ""
+        filled = [
+            machine.typeId, machine.name, machine.plate ?? "", machine.code ?? "", (machine.owned ?? true) ? "1" : "0",
+            machine.lessor ?? "", (machine.withOperator ?? false) ? "1" : "0", machine.operatorId ?? "",
+            machine.operator ?? "", number(machine.rate), machine.fuel ?? "", machine.meter ?? "",
+            number(machine.normKm), number(machine.normHours), machine.normNote ?? "", machine.status,
+            machine.note ?? "",
+        ]
     }
 
     private func value(_ text: String) -> String? {
@@ -689,12 +709,12 @@ private struct MachineDataForm: View {
             normKm: km, normHours: hours, normNote: value(normNote))
         do {
             try await app.api.run("PUT", "/api/machinery/machines/\(machine.id)", body: input)
+            // Išsaugota — forma vėl „švari": perkrautas sąrašas ją užpildys naujais duomenimis.
+            filled = fields
             onSaved("Technika išsaugota.")
         } catch {
             app.handle(error)
             self.error = moduleMessage(error)
-            // 409 — kortelę kažkas pakeitė: sąrašas perkraunamas.
-            if let api = error as? APIError, api.status == 409 { onSaved("") }
         }
         saving = false
     }

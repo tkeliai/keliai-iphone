@@ -262,6 +262,20 @@ Entra (как для веба) и вписать в приложение. Пок
   записи журнала, предложение сверки факта принято/отклонено, ответ на «Pranešti»,
   напоминание вечером «не введены часы».
 
+**Состояние 2026-12-12 (сервер — ветка `v114-ios-push`, приложение — код готов, не собиралось):**
+
+- сервер: таблица `ApnsDevice`, `POST /api/reminders/push/apns` `{token, environment}` и
+  `push/apns/remove` `{token}` (только с `X-Keliai-Session`), `push/test` шлёт и в приложение,
+  `GET /api/reminders` → `push.apns` (включён ли APNs на сервере). Отправляются те же уведомления,
+  что и Web Push: напоминания раз в день, новая задача, поломка техники, сводка путевых листов.
+  Устройство получает уведомления, пока в приложении есть живая сессия; при выходе запись удаляется;
+- приложение: `Keliai/App/PushNotifications.swift` (`AppDelegate`, `PushCenter`), раздел
+  «Pranešimai šiame įrenginyje» в «Priminimai», переход по касанию (`PushRoute`), удаление токена
+  при выходе. Среда: сборка из Xcode — `sandbox`, TestFlight / App Store — `production`;
+- **не сделано, пока у App ID нет Push Notifications:** в `project.yml` нет `aps-environment`
+  (см. `07-apple-distribution.md`). Без него iOS не выдаёт токен, экран показывает «Šioje programėlės
+  versijoje pranešimai į telefoną dar neįjungti.».
+
 ## L2. Работа без связи — по желанию
 
 Решение 2026-09-16: офлайн не нужен. Если компания передумает (объекты вне покрытия), то до

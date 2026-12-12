@@ -98,9 +98,9 @@ private func json(_ value: some Encodable) throws -> [String: Any] {
     @Test func capabilities() {
         let foreman = Me(id: "1", email: "a@b.lt", name: "A", roles: [.foreman])
         let keeper = Me(id: "2", email: "a@b.lt", name: "B", roles: [.storekeeper])
-        #expect(!foreman.can("materials.prices"))
-        #expect(keeper.can("materials.prices"))
-        #expect(keeper.can("materials.writeoff.book"))
+        #expect(!foreman.can(.materialsPrices))
+        #expect(keeper.can(.materialsPrices))
+        #expect(keeper.can(.materialsWriteoffBook))
         #expect(!keeper.isAdmin)
         #expect(!keeper.isManager)
     }

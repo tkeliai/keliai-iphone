@@ -75,6 +75,25 @@ struct HomeView: View {
         .fullScreenCover(item: $screen) { ModuleHost(screen: $0) }
         .task(id: loadKey) { await load() }
         .task(id: hintsKey) { await loadHints() }
+        .task(id: app.pendingScreen) { openPending() }
+    }
+
+    /// Ekranas iš paliesto pranešimo (`AppModel.open`).
+    private func openPending() {
+        guard let next = app.pendingScreen else { return }
+        app.pendingScreen = nil
+        let feature: String
+        switch next {
+        case .waybills: feature = "waybills"
+        case .orders: feature = "machinery"
+        default: feature = "reminders"
+        }
+        guard app.has(feature) else {
+            app.pendingMachineId = nil
+            return
+        }
+        // Tas pats ekranas jau atidarytas — neliečiamas (atidaryta forma neuždaroma).
+        if screen != next { screen = next }
     }
 
     // MARK: - Antraštė

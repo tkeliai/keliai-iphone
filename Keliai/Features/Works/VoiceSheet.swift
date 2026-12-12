@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import KeliaiKit
 import SwiftUI
 
@@ -76,13 +77,21 @@ final class VoiceRecorder: ObservableObject {
     }
 }
 
+/// Balso kiekių įrašymo rezultatas.
+struct VoiceApplyResult {
+    /// Neįrašytų eilučių id.
+    var failed: [String] = []
+    /// Pirmas serverio atsakymas (kai klaida — ne ryšio).
+    var message: String?
+}
+
 /// „Pasakyti, ką padarėte" (v28): įrašas (arba tekstas) → serveris → pasiūlyti kiekiai.
 /// Niekas neįrašoma, kol darbų vadovas nepažymi ir nespaudžia „Įrašyti pažymėtus".
 struct VoiceSheet: View {
     let siteId: String
     let date: String
-    /// Įrašo pažymėtus kiekius; grąžina neįrašytų eilučių id.
-    let onApply: ([VoicePick]) async -> [String]
+    /// Įrašo pažymėtus kiekius; grąžina neįrašytų eilučių id ir serverio atsakymą.
+    let onApply: ([VoicePick]) async -> VoiceApplyResult
 
     private enum Phase { case record, text, sending, result }
 
@@ -97,6 +106,8 @@ struct VoiceSheet: View {
     @State private var values: [String: String] = [:]
     @State private var applying = false
     @State private var started = false
+    /// Įrašas, nutrauktas skambučio ar kitos programos — galima atpažinti tai, kas spėta įrašyti.
+    @State private var held: Data?
 
     var body: some View {
         NavigationStack {
@@ -129,6 +140,14 @@ struct VoiceSheet: View {
             if s >= VoiceRules.maxSeconds { finishRecording() }
         }
         .onDisappear { _ = recorder.stop() }
+        // Skambutis, „Siri“ ar kita programa perima mikrofoną: įrašas sustabdomas, kas įrašyta — lieka.
+        .onReceive(NotificationCenter.default.publisher(for: AVAudioSession.interruptionNotification)) { note in
+            let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            guard raw == AVAudioSession.InterruptionType.began.rawValue, recorder.recording else { return }
+            held = recorder.stop()
+            phase = .record
+            error = "Įrašas nutrauktas."
+        }
     }
 
     @ViewBuilder
@@ -163,7 +182,18 @@ struct VoiceSheet: View {
                     .foregroundStyle(Theme.error)
             } else {
                 if let e = recorder.error { ErrorBanner(message: e) }
+                if let data = held {
+                    Button {
+                        held = nil
+                        send(audio: data, typed: "")
+                    } label: {
+                        Label("Atpažinti įrašytą dalį", systemImage: "waveform")
+                    }
+                    .buttonStyle(PillButtonStyle(filled: true))
+                }
                 Button {
+                    held = nil
+                    error = nil
                     Task { await recorder.start() }
                 } label: {
                     Image(systemName: "mic.fill")
@@ -214,6 +244,7 @@ struct VoiceSheet: View {
                 .buttonStyle(PillButtonStyle(filled: true))
                 .disabled(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 Button {
+                    held = nil
                     phase = .record
                     Task { await recorder.start() }
                 } label: {
@@ -336,7 +367,8 @@ struct VoiceSheet: View {
         applying = true
         error = nil
         Task {
-            let failed = await onApply(chosen)
+            let outcome = await onApply(chosen)
+            let failed = outcome.failed
             applying = false
             if failed.isEmpty {
                 dismiss()
@@ -346,7 +378,12 @@ struct VoiceSheet: View {
             if let r = result {
                 result = VoiceWorks.keeping(r, ids: Set(failed))
             }
-            error = "Neįrašyta: \(failed.count) eil. — patikrinkite ryšį ir spauskite dar kartą."
+            // Serveris atsakė (pvz. mėnuo užrakintas) — rodomas jo tekstas, ne spėjimas apie ryšį.
+            if let message = outcome.message {
+                error = "Neįrašyta: \(failed.count) eil. — \(message)"
+            } else {
+                error = "Neįrašyta: \(failed.count) eil. — patikrinkite ryšį ir spauskite dar kartą."
+            }
         }
     }
 

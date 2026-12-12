@@ -2,6 +2,7 @@ import SwiftUI
 
 @main
 struct KeliaiApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
     @State private var app = AppModel()
     @Environment(\.scenePhase) private var scenePhase
 
@@ -23,6 +24,7 @@ struct RootView: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
+        let push = PushCenter.shared
         VStack(spacing: 0) {
             NoticeBanner()
             Group {
@@ -46,6 +48,11 @@ struct RootView: View {
             }
         }
         .background(Theme.background)
+        // Paliestas pranešimas (ir tas, kuriuo programėlė paleista) — kai jau žinoma, ar yra sesija.
+        .task(id: "\(push.openedCount)|\(app.phase == .starting)") {
+            guard app.phase != .starting, let route = push.takeOpened() else { return }
+            app.open(route)
+        }
     }
 }
 

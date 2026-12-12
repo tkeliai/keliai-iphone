@@ -146,9 +146,9 @@ struct IvazScreen: View {
                 .foregroundStyle(Theme.muted)
             ForEach(Array(rows.prefix(shown))) { g in
                 IvazGroupCard(group: g, tab: tab, sites: IvazRules.withSuggested(sites, g), busy: busy,
-                              onAssign: { ids, site, remember in Task { await assign(ids, site, remember) } },
-                              onIgnore: { ids, remember in Task { await ignore(ids, remember) } },
-                              onReset: { ids in Task { await reset(ids) } },
+                              onAssign: { ids, site, remember in await assign(ids, site, remember) },
+                              onIgnore: { ids, remember in await ignore(ids, remember) },
+                              onReset: { ids in await reset(ids) },
                               onEdit: { id in form = .local(id) },
                               onMap: { product, site in form = .map(g, product, site) })
                     // Kaip vebe: kortelės būsena (varnelės, objektas) — atskira kiekvienam skirtukui.
@@ -296,22 +296,27 @@ struct IvazScreen: View {
         stride(from: 0, to: ids.count, by: IvazRules.chunk).map { Array(ids[$0..<min($0 + IvazRules.chunk, ids.count)]) }
     }
 
-    private func perform(_ work: () async throws -> String) async {
-        guard !busy else { return }
+    /// Grąžina, ar veiksmas pavyko (užimta — ne).
+    @discardableResult
+    private func perform(_ work: () async throws -> String) async -> Bool {
+        guard !busy else { return false }
         busy = true
         error = nil
         notice = nil
+        var done = false
         do {
             notice = try await work()
+            done = true
         } catch {
             app.handle(error)
             self.error = moduleMessage(error)
         }
         await load()
         busy = false
+        return done
     }
 
-    private func assign(_ ids: [String], _ site: IvazSiteOption, _ remember: Bool) async {
+    private func assign(_ ids: [String], _ site: IvazSiteOption, _ remember: Bool) async -> Bool {
         await perform {
             var count = 0
             var without = 0
@@ -326,7 +331,7 @@ struct IvazScreen: View {
         }
     }
 
-    private func ignore(_ ids: [String], _ remember: Bool) async {
+    private func ignore(_ ids: [String], _ remember: Bool) async -> Bool {
         await perform {
             var count = 0
             for part in chunks(ids) {
@@ -338,7 +343,7 @@ struct IvazScreen: View {
         }
     }
 
-    private func reset(_ ids: [String]) async {
+    private func reset(_ ids: [String]) async -> Bool {
         await perform {
             var count = 0
             for part in chunks(ids) {
@@ -450,9 +455,10 @@ private struct IvazGroupCard: View {
     let tab: String
     let sites: [IvazSiteOption]
     let busy: Bool
-    let onAssign: ([String], IvazSiteOption, Bool) -> Void
-    let onIgnore: ([String], Bool) -> Void
-    let onReset: ([String]) -> Void
+    /// Veiksmai grąžina, ar pavyko: po sėkmės vėl pažymėta visa grupė (kaip web `pick.after`).
+    let onAssign: ([String], IvazSiteOption, Bool) async -> Bool
+    let onIgnore: ([String], Bool) async -> Bool
+    let onReset: ([String]) async -> Bool
     let onEdit: (String) -> Void
     let onMap: (IvazGroup.Product, SiteBrief?) -> Void
 
@@ -462,7 +468,7 @@ private struct IvazGroupCard: View {
     @State private var manual: String?
     @State private var remember = false
 
-    private var allLocal: Bool { group.docs.allSatisfy(\.isLocal) }
+    private var allLocal: Bool { !group.docs.isEmpty && group.docs.allSatisfy(\.isLocal) }
     private var locked: Bool { group.locked ?? false }
     private var picked: [IvazGroup.Doc] { group.docs.filter { !unchecked.contains($0.id) } }
     /// „Ne objektui" ir grąžinti kito žmogaus vietinio važtaraščio negalima.
@@ -694,14 +700,20 @@ private struct IvazGroupCard: View {
                 // Užrakintą mėnesį priskirti negalima, „Ne objektui" — galima (kaip vebe).
                 if !locked, let site = chosen {
                     Button("Priskirti \(site.code) (\(ids.count))") {
-                        onAssign(ids, site, !allLocal && remember)
+                        let keep = !allLocal && remember
+                        Task {
+                            if await onAssign(ids, site, keep) { unchecked = [] }
+                        }
                     }
                     .buttonStyle(PillButtonStyle(filled: true))
                     .disabled(busy || ids.isEmpty)
                 }
                 if !editableIds.isEmpty {
                     Button(ignoreLabel) {
-                        onIgnore(editableIds, !allLocal && remember)
+                        let keep = !allLocal && remember
+                        Task {
+                            if await onIgnore(editableIds, keep) { unchecked = [] }
+                        }
                     }
                     .buttonStyle(PillButtonStyle())
                     .disabled(busy)
@@ -714,9 +726,14 @@ private struct IvazGroupCard: View {
                     .font(.caption2)
                     .foregroundStyle(Theme.warning)
             }
-            Button("Grąžinti į „Nauji“") { onReset(editableIds) }
-                .buttonStyle(PillButtonStyle())
-                .disabled(busy || editableIds.isEmpty)
+            Button("Grąžinti į „Nauji“") {
+                Task {
+                    if await onReset(editableIds) { unchecked = [] }
+                }
+            }
+            .buttonStyle(PillButtonStyle())
+            // Užrakintą mėnesį grąžinti negalima (kaip vebe).
+            .disabled(busy || editableIds.isEmpty || locked)
         }
     }
 }

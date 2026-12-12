@@ -771,7 +771,7 @@ struct MaterialDeliverySheet: View {
     @State private var ready = false
 
     private var ivaz: Bool { delivery?.ivaz ?? false }
-    private var canPrices: Bool { app.me?.can("materials.prices") ?? false }
+    private var canPrices: Bool { app.me?.can(.materialsPrices) ?? false }
     private var materials: [MaterialItem] { catalog?.materials ?? [] }
     private var suppliers: [MaterialSupplier] {
         (catalog?.suppliers ?? []).filter { ($0.active ?? true) || $0.id == supplierId }
@@ -1212,9 +1212,10 @@ struct MaterialWriteOffSheet: View {
     @State private var basis = ""
     @State private var note = ""
     @State private var showUsages = false
+    @State private var confirmRemove = false
 
     private var manager: Bool { app.me?.isManager ?? false }
-    private var canBook: Bool { app.me?.can("materials.writeoff.book") ?? false }
+    private var canBook: Bool { app.me?.can(.materialsWriteoffBook) ?? false }
     private var admin: Bool { app.me?.isAdmin ?? false }
 
     private var title: String {
@@ -1380,7 +1381,12 @@ struct MaterialWriteOffSheet: View {
                 if (w.pending ?? 0) > 0 {
                     Button("Papildyti (\(w.pending ?? 0) naujų įr.)") { Task { await refresh() } }
                 }
-                Button("Pašalinti juodraštį", role: .destructive) { Task { await remove() } }
+                Button("Pašalinti juodraštį", role: .destructive) { confirmRemove = true }
+                    .confirmationDialog("Pašalinti juodraštį?", isPresented: $confirmRemove,
+                                        titleVisibility: .visible) {
+                        Button("Pašalinti", role: .destructive) { Task { await remove() } }
+                        Button("Atšaukti", role: .cancel) {}
+                    }
             }
             if w.status == "SUBMITTED" && manager {
                 Button("Patvirtinti ir inicijuoti nurašymą (PV)") {

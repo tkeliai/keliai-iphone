@@ -36,6 +36,9 @@ struct MaterialsScreen: View {
     @State private var notice: String?
     @State private var section = Prefs.string("materials.section") ?? "usage"
     @State private var form: MaterialForm?
+    /// Laukia patvirtinimo: atšaukiamas užsakymas, šalinamas pristatymas.
+    @State private var cancelling: MaterialOrder?
+    @State private var removing: MaterialDelivery?
 
     private var month: String { app.date.monthString }
     private var loadKey: String { "\(app.siteId ?? "")|\(month)|\(app.revision)" }
@@ -85,6 +88,37 @@ struct MaterialsScreen: View {
                 sheet(item, data)
             }
         }
+        .confirmationDialog("Atšaukti užsakymą?", isPresented: cancellingShown, titleVisibility: .visible,
+                            presenting: cancelling) { o in
+            Button("Atšaukti užsakymą", role: .destructive) {
+                Task {
+                    await act("Užsakymas atšauktas.") {
+                        try await app.api.run("POST", "/api/materials/orders/\(o.id)/cancel",
+                                              body: VersionInput(version: o.version))
+                    }
+                }
+            }
+            Button("Uždaryti", role: .cancel) {}
+        }
+        .confirmationDialog("Pašalinti pristatymą?", isPresented: removingShown, titleVisibility: .visible,
+                            presenting: removing) { d in
+            Button("Pašalinti", role: .destructive) {
+                Task {
+                    await act("Pristatymas pašalintas.") {
+                        try await app.api.run("DELETE", "/api/materials/deliveries/\(d.id)")
+                    }
+                }
+            }
+            Button("Atšaukti", role: .cancel) {}
+        }
+    }
+
+    private var cancellingShown: Binding<Bool> {
+        Binding(get: { cancelling != nil }, set: { if !$0 { cancelling = nil } })
+    }
+
+    private var removingShown: Binding<Bool> {
+        Binding(get: { removing != nil }, set: { if !$0 { removing = nil } })
     }
 
     @ViewBuilder
@@ -376,14 +410,7 @@ struct MaterialsScreen: View {
                 }
             }
             if canCancel(o) {
-                Button("Atšaukti") {
-                    Task {
-                        await act("Užsakymas atšauktas.") {
-                            try await app.api.run("POST", "/api/materials/orders/\(o.id)/cancel",
-                                                  body: VersionInput(version: o.version))
-                        }
-                    }
-                }
+                Button("Atšaukti") { cancelling = o }
             }
         }
         .buttonStyle(PillButtonStyle())
@@ -481,13 +508,7 @@ struct MaterialsScreen: View {
             .buttonStyle(.plain)
             .disabled(locked || busy)
             if isManager && !locked && !(d.ivaz ?? false) {
-                Button("Pašalinti") {
-                    Task {
-                        await act("Pristatymas pašalintas.") {
-                            try await app.api.run("DELETE", "/api/materials/deliveries/\(d.id)")
-                        }
-                    }
-                }
+                Button("Pašalinti") { removing = d }
                 .buttonStyle(PillButtonStyle())
                 .disabled(busy)
             }
@@ -648,7 +669,9 @@ struct MaterialsScreen: View {
         } catch {
             app.handle(error)
             if key == loadKey {
-                data = nil
+                // Atidaryta forma laikosi ant šių duomenų — neatsinaujinus jie paliekami (forma neužsidaro,
+                // įvestis nedingsta); klaida rodoma virš senų duomenų.
+                if form == nil { data = nil }
                 self.error = moduleMessage(error)
             }
         }

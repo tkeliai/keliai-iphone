@@ -20,6 +20,8 @@ struct OrdersScreen: View {
     @State private var loading = false
     @State private var busy = false
     @State private var error: String?
+    /// Nepavykęs atnaujinimas — rodomas ir virš jau įkeltų (senų) duomenų.
+    @State private var loadError: String?
     @State private var notice: String?
     @State private var view = "orders"
     @State private var scope = Prefs.string("m.technika.scope") ?? "mine"
@@ -28,6 +30,12 @@ struct OrdersScreen: View {
     @State private var moving: MoveTarget?
     @State private var adding: AddTarget?
     @State private var search = ""
+    /// Mašina iš paliesto gedimo pranešimo — atidaroma jos kortelė.
+    @State private var pushedMachineId: String?
+
+    private var pushedShown: Binding<Bool> {
+        Binding(get: { pushedMachineId != nil }, set: { if !$0 { pushedMachineId = nil } })
+    }
 
     /// Nuo ketvirtadienio pagal nutylėjimą — kita savaitė.
     private static var defaultWeek: Int { LocalDate.today().weekdayIndex >= 3 ? 1 : 0 }
@@ -74,7 +82,9 @@ struct OrdersScreen: View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 10) {
                 Segmented(options: [("orders", "Užsakymai"), ("list", "Technikos sąrašas")], selection: $view)
-                if let error { ErrorBanner(message: error) { Task { await load() } } }
+                if let message = error ?? loadError {
+                    ErrorBanner(message: message) { Task { await load() } }
+                }
                 if let board {
                     if view == "orders" { orders(board) } else { machineList(board) }
                 } else if loading {
@@ -87,6 +97,12 @@ struct OrdersScreen: View {
         .navigationTitle(view == "orders" ? "Užsakymai" : "Technikos sąrašas")
         .task(id: app.revision) { await load() }
         .onChange(of: scope) { _, value in Prefs.set("m.technika.scope", value) }
+        .onChange(of: app.pendingMachineId) { _, _ in openPushed() }
+        .navigationDestination(isPresented: pushedShown) {
+            if let board, let m = board.machines.first(where: { $0.id == pushedMachineId }) {
+                MachineCardScreen(board: board, machine: m) { Task { await load() } }
+            }
+        }
         .sheet(item: $moving) { target in
             if let board {
                 OrdersMoveSheet(board: board, week: week, current: current, move: target,
@@ -263,9 +279,10 @@ struct OrdersScreen: View {
         }
     }
 
+    /// Grąžina klaidos tekstą; `nil` — pavyko. Užimta (vyksta kitas veiksmas) — irgi klaida, ne sėkmė.
     @discardableResult
     private func send(notice text: String, _ work: () async throws -> Void) async -> String? {
-        guard !busy else { return nil }
+        guard !busy else { return "Palaukite, kol baigsis ankstesnis veiksmas." }
         busy = true
         error = nil
         notice = nil
@@ -283,15 +300,26 @@ struct OrdersScreen: View {
         return failure
     }
 
+    /// Paliestas mašinos gedimo pranešimas: technikos sąrašas ir tos mašinos kortelė (jei ji lentoje yra).
+    private func openPushed() {
+        guard let id = app.pendingMachineId, let board else { return }
+        app.pendingMachineId = nil
+        guard board.machines.contains(where: { $0.id == id }) else { return }
+        view = "list"
+        if pushedMachineId != id { pushedMachineId = id }
+    }
+
     private func load() async {
         loading = true
         do {
             let b: MachineryBoard = try await app.api.get(
                 "/api/machinery", query: ["from": monday.description, "weeks": "3"])
             board = b
+            loadError = nil
+            openPushed()
         } catch {
             app.handle(error)
-            if board == nil { self.error = moduleMessage(error) }
+            loadError = moduleMessage(error)
         }
         loading = false
     }

@@ -245,21 +245,44 @@ struct WorksScreen: View {
         }
     }
 
-    /// Balso pasiūlymai įrašomi po vieną (kaip web `applyVoice`); grąžina neįrašytų eilučių id.
-    private func saveVoice(_ picks: [VoicePick], date: String) async -> [String] {
-        var failed: [String] = []
+    /// Balso pasiūlymai įrašomi po vieną (kaip web `applyVoice`); grąžina neįrašytų eilučių id ir
+    /// pirmą serverio atsakymą. Eilutės žymimos `writing` / `saving` kaip rankinis ✓ — lygiagretus
+    /// įkėlimas laikinų reikšmių nenuima, o ta pati eilutė tuo pat metu nerašoma du kartus.
+    private func saveVoice(_ picks: [VoicePick], date: String) async -> VoiceApplyResult {
+        var out = VoiceApplyResult()
+        var written = 0
         for p in picks {
-            let input = ProgressInput(estimateLineId: p.id, date: String(date.prefix(10)), quantity: p.quantity)
+            let id = p.id
+            // Dar nebaigtas rankinis tos pačios eilutės įrašas — palaukiama (iki ~5 s).
+            var waited = 0
+            while writing.contains(id) && waited < 50 {
+                try? await Task.sleep(nanoseconds: 100_000_000)
+                waited += 1
+            }
+            if writing.contains(id) {
+                out.failed.append(id)
+                continue
+            }
+            writing.insert(id)
+            let previous = overrides[id]
+            overrides[id] = p.quantity
+            saving += 1
+            saveSeq += 1
+            let input = ProgressInput(estimateLineId: id, date: String(date.prefix(10)), quantity: p.quantity)
             do {
                 try await app.api.run("PUT", "/api/field/progress", body: input)
-                overrides[p.id] = p.quantity
+                written += 1
             } catch {
+                if overrides[id] == p.quantity { overrides[id] = previous }
                 app.handle(error)
-                failed.append(p.id)
+                out.failed.append(id)
+                if out.message == nil, let api = error as? APIError, api.status > 0 { out.message = api.message }
             }
+            saving -= 1
+            writing.remove(id)
         }
-        if failed.count < picks.count { app.changed() }
-        return failed
+        if written > 0 { app.changed() }
+        return out
     }
 
     /// `PUT /api/field/progress` nustato dienos kiekį (0 — pašalinti). Reikšmė rodoma iškart.
@@ -325,7 +348,7 @@ struct WorksListView: View {
     let onReveal: (String) -> Void
     /// Balso įvedimas (modulis `voice`) — tik vieno objekto dienai su sąmata.
     let voiceSiteId: String?
-    let onVoice: (([VoicePick]) async -> [String])?
+    let onVoice: (([VoicePick]) async -> VoiceApplyResult)?
 
     @State private var extra: [FieldWork] = []
     @State private var behindTargets: [String: Double] = [:]
@@ -344,7 +367,7 @@ struct WorksListView: View {
     init(works: [FieldWork], behind: [FieldWork], others: [FieldWork], overrides: [String: Double],
          disabled: Bool, date: String, writing: Set<String>,
          onDone: @escaping (FieldWork, Double) -> Void, onReveal: @escaping (String) -> Void,
-         voiceSiteId: String? = nil, onVoice: (([VoicePick]) async -> [String])? = nil) {
+         voiceSiteId: String? = nil, onVoice: (([VoicePick]) async -> VoiceApplyResult)? = nil) {
         self.works = works
         self.behind = behind
         self.others = others
@@ -693,8 +716,8 @@ struct WorksListView: View {
     }
 
     /// Patvirtinti balso pasiūlymai: eilutė įtraukiama į sąrašą (jei jos nebuvo) ir įrašomas kiekis.
-    private func applyVoice(_ picks: [VoicePick], listIds: Set<String>) async -> [String] {
-        guard let onVoice else { return picks.map(\.id) }
+    private func applyVoice(_ picks: [VoicePick], listIds: Set<String>) async -> VoiceApplyResult {
+        guard let onVoice else { return VoiceApplyResult(failed: picks.map(\.id), message: nil) }
         let all = works + behind + others
         for p in picks where !listIds.contains(p.id) && !extra.contains(where: { $0.estimateLineId == p.id }) {
             if let w = all.first(where: { $0.estimateLineId == p.id }) { extra.append(w) }

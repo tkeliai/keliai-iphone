@@ -40,6 +40,8 @@ public struct ReminderPrefs: Codable, Sendable, Equatable {
 public struct Reminders: Codable, Sendable, Equatable {
     public struct Push: Codable, Sendable, Equatable {
         public let devices: Int?
+        /// Ar serveris siunčia pranešimus į programėlę (APNs); senesnis serveris lauko neturi.
+        public let apns: Bool?
     }
 
     public let items: [ReminderItem]
