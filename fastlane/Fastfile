@@ -23,7 +23,8 @@ platform :ios do
       keychain_name: ENV["MATCH_KEYCHAIN_NAME"],
       keychain_password: ENV["MATCH_KEYCHAIN_PASSWORD"],
     )
-    # App Store profilis: parsisiunčiamas, pirmą kartą — sukuriamas. Pats App ID (lt.tkeliai.keliai) turi būti jau
+    # App Store profilis: parsisiunčiamas, pirmą kartą — sukuriamas. Pakeitus App ID galimybes (pvz. Push) senas profilis
+    # tampa INVALID — sigh jo neima ir sukuria naują. Pats App ID (lt.tkeliai.keliai) turi būti jau
     # užregistruotas (per App Store Connect API arba developer.apple.com) — fastlane su API raktu jo nekuria.
     get_provisioning_profile(api_key: key, app_identifier: APP, cert_id: ENV.fetch("DIST_CERT_ID"))
     profile = lane_context[SharedValues::SIGH_NAME]
@@ -58,6 +59,8 @@ platform :ios do
       [[ $info == *"Authority=Apple Distribution"* || $info == *"Authority=iPhone Distribution"* ]] || { echo "pasirašyta ne platinimo sertifikatu"; exit 1; }
       [[ $info == *"TeamIdentifier=$APPLE_TEAM_ID"* ]] || { echo "pasirašyta ne tos komandos"; exit 1; }
       [[ $info == *"Identifier=#{APP}"* ]] || { echo "ne tas bundle id"; exit 1; }
+      ents=$(codesign -d --entitlements - --xml "$app" 2>/dev/null)
+      [[ $ents == *"<key>aps-environment</key>"*"<string>production</string>"* ]] || { echo "nėra aps-environment=production"; exit 1; }
     CHECK
     notes = ENV["WHAT_TO_TEST"].to_s.strip
     # Nelaukiama, kol Apple apdoros (Mac minutės): vidiniai testuotojai gauna patys. Jei yra tekstas „ką tikrinti“,

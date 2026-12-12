@@ -40,7 +40,9 @@
 - URL-схема для входа — `keliai` (`keliai://auth`, см. `06`, M1).
 - Подпись — «Automatically manage signing» в Xcode с командой компании.
 - Capabilities: на старте ничего особого. Позже — Push Notifications (L1), Associated Domains (L3).
-  Push (код готов, 2026-12-12): 1) в Apple Developer у App ID включить Push Notifications;
+  Push (2026-12-12: App ID — Push Notifications **включено**, права `aps-environment` в приложении
+  **добавлены**, профиль перевыпускает `get_provisioning_profile` сам; осталось — ключ APNs для
+  сервера). Порядок был такой: 1) в Apple Developer у App ID включить Push Notifications;
   2) создать ключ APNs (.p8) — он нужен только серверу (`APNS_KEY_ID`, `APNS_TEAM_ID`,
   `APNS_PRIVATE_KEY`), в этот репозиторий не кладётся; 3) добавить два файла прав с ключом
   `aps-environment` — `Keliai/KeliaiDebug.entitlements` (`development`) и

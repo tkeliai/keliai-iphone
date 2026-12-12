@@ -43,6 +43,12 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD: NO
         SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD: NO
+      # Pranešimai (APNs): Debug — sandbox, Release (TestFlight) — production; App ID turi Push Notifications.
+      configs:
+        Debug:
+          CODE_SIGN_ENTITLEMENTS: Keliai/KeliaiDebug.entitlements
+        Release:
+          CODE_SIGN_ENTITLEMENTS: Keliai/KeliaiRelease.entitlements
     info:
       path: Keliai/Info.plist
       properties:
